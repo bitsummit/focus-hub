@@ -1,0 +1,89 @@
+.workspace-select {
+  flex: 0 1 auto;
+  max-width: min(24vw, 235px);
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+}
+
+.collaboration-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.login-invitation-actions {
+  margin-top: 16px;
+}
+
+.collaboration-panel {
+  margin-block-end: 18px;
+}
+
+.collaboration-panel h2,
+.collaboration-panel h3 {
+  margin: 0 0 12px;
+}
+
+.collaboration-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.collaboration-form label {
+  display: grid;
+  gap: 5px;
+  font-weight: 600;
+  min-width: 0;
+}
+
+.collaboration-form input {
+  width: 100%;
+}
+
+.invitation-link p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.collaboration-list {
+  padding: 0;
+  margin: 0 0 14px;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.collaboration-list:last-child {
+  margin-bottom: 0;
+}
+
+.collaboration-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.collaboration-list li div {
+  display: grid;
+  gap: 3px;
+}
+
+@media (max-width: 767px) {
+  .workspace-select {
+    max-width: 36%;
+    min-width: 0;
+    padding-inline: 6px;
+  }
+
+  .collaboration-form {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+  }
+}

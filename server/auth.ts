@@ -20,22 +20,25 @@ function passwordParts(stored:string){
 }
 export function verifyPassword(password:string,stored:string){const parts=passwordParts(stored);if(!parts)return false;return timingSafeEqual(scryptSync(password,parts.salt,64,parts.cost),parts.expected);}
 let activePasswordChecks=0;
-/** Online verification stays off the event loop and has a fixed memory/concurrency budget. */
-export async function verifyPasswordAsync(password:string,stored:string):Promise<boolean>{
- const parts=passwordParts(stored);if(!parts)return false;
+async function derivePassword(password:string,salt:string,cost:typeof passwordCost):Promise<Buffer>{
  if(activePasswordChecks>=2)throw Object.assign(new Error('El acceso está ocupado. Vuelve a intentarlo en unos segundos'),{status:503,code:'AUTH_BUSY'});
  activePasswordChecks++;
  try {
-  const actual=await new Promise<Buffer>((resolve,reject)=>scrypt(password,parts.salt,64,parts.cost,(error,key)=>error?reject(error):resolve(key)));
-  return timingSafeEqual(actual,parts.expected);
+  return await new Promise<Buffer>((resolve,reject)=>scrypt(password,salt,64,cost,(error,key)=>error?reject(error):resolve(key)));
  }finally{activePasswordChecks--;}
+}
+/** Online verification stays off the event loop and has a fixed memory/concurrency budget. */
+export async function verifyPasswordAsync(password:string,stored:string):Promise<boolean>{
+ const parts=passwordParts(stored);if(!parts)return false;
+ return timingSafeEqual(await derivePassword(password,parts.salt,parts.cost),parts.expected);
 }
 export async function createOwner(db:Database,input:{email:string;password:string;display_name?:string}) {
  const email=input.email.trim().toLowerCase();
  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254)throw new Error('Correo no válido');
  validatePassword(input.password);
  const id=randomUUID(), now=new Date().toISOString(), workspace=randomUUID();
- const hash=hashPassword(input.password);
+ const salt=randomBytes(16).toString('hex');
+ const hash=`scrypt-v2:32768:8:3:${salt}:${(await derivePassword(input.password,salt,passwordCost)).toString('hex')}`;
  return transaction(db,async()=>{
   await db.run('INSERT INTO users(id,email,password_hash,display_name,created_at) VALUES($1,$2,$3,$4,$5)',[id,email,hash,(input.display_name||'Mi espacio').slice(0,120),now]);
   await db.run('INSERT INTO workspaces(id,name,owner_user_id,created_at) VALUES($1,$2,$3,$4)',[workspace,'Mi espacio de trabajo',id,now]);
@@ -54,7 +57,7 @@ export async function changePassword(db:Database,input:{email:string;password:st
   await db.run('DELETE FROM sessions WHERE user_id=$1',[row.id]);
  });
 }
-const digest=(value:string)=>createHash('sha256').update(value).digest('hex');
+export const digest=(value:string)=>createHash('sha256').update(value).digest('hex');
 export function sessionCookieName(){return process.env.CODESPACES==='true'||process.env.COOKIE_SECURE==='true'?'__Host-focus_session':'focus_session';}
 export function clearSession(res:Response){
  const options={path:'/',httpOnly:true,sameSite:'strict' as const,secure:sessionCookieName().startsWith('__Host-')};
@@ -79,7 +82,10 @@ export async function setSession(db:Database,res:Response,user_id:string){const 
 }
 export function authMiddleware(db:Database){return async(req:AuthRequest,res:Response,next:NextFunction)=>{
  const session=await readSession(db,req);if(!session){res.status(401).json({code:'UNAUTHENTICATED',message:'Inicia sesión para continuar'});return;}
- const member=await db.one('SELECT workspace_id FROM workspace_members WHERE user_id=$1 AND role=$2',[session.user_id,'owner']);
+ const requested=req.get('X-Focus-Workspace');
+ const member=requested===undefined
+  ? await db.one('SELECT w.id AS workspace_id FROM workspaces w JOIN workspace_members m ON m.workspace_id=w.id AND m.user_id=$1 WHERE w.owner_user_id=$1 AND w.is_personal',[session.user_id])
+  : await db.one('SELECT workspace_id FROM workspace_members WHERE user_id=$1 AND workspace_id=$2',[session.user_id,requested]);
  if(!member){res.status(403).json({code:'FORBIDDEN',message:'No tienes acceso a este espacio'});return;}
  req.auth={user_id:session.user_id,workspace_id:String(member.workspace_id)};req.session=session;
  if(!['GET','HEAD','OPTIONS'].includes(req.method)&&req.headers['x-csrf-token']!==session.csrf_token){res.status(403).json({code:'CSRF',message:'La sesión ha cambiado. Recarga la página e inténtalo de nuevo'});return;}

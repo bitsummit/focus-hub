@@ -11,6 +11,7 @@ type SharedProps = {
   updateTask: UpdateTask;
   openTask: (task: Task) => void;
   busy?: boolean;
+  sharedProject?: boolean;
   emptyFiltered?: boolean;
   onClearFilters?: () => void;
 };
@@ -101,11 +102,13 @@ function CompleteControl({ task, updateTask, disabled }: { task: Task; updateTas
   </button>;
 }
 
-function ProjectControl({ task, projects, updateTask, disabled }: {
-  task: Task; projects: Project[]; updateTask: UpdateTask; disabled: boolean;
+function ProjectControl({ task, projects, updateTask, disabled, sharedProject }: {
+  task: Task; projects: Project[]; updateTask: UpdateTask; disabled: boolean; sharedProject?: boolean;
 }) {
+  const name = projects.find((project) => project.id === task.project_id)?.name ?? t("Bandeja de entrada");
+  if (sharedProject) return <span className="v11-project-control">{name}</span>;
   return <ProjectSelect className="v11-project-control" aria-label={t("Proyecto de ") + task.title}
-    title={projects.find((project) => project.id === task.project_id)?.name ?? t("Bandeja de entrada")}
+    title={name}
     value={task.project_id} disabled={disabled} projects={projects} taskTitle={task.title}
     onChange={projectId => updateTask(task.id, { project_id: projectId })} />;
 }
@@ -157,8 +160,8 @@ function SubtaskList({ task, childrenByParent, pending, updateTask, openTask, an
   </ul>;
 }
 
-function CompactRow({ task, projects, updateTask, openTask, disabled, childrenByParent, pending }: SubtaskProps & {
-  task: Task; projects: Project[]; updateTask: UpdateTask; openTask: SharedProps["openTask"]; disabled: boolean;
+function CompactRow({ task, projects, updateTask, openTask, disabled, childrenByParent, pending, sharedProject }: SubtaskProps & {
+  task: Task; projects: Project[]; updateTask: UpdateTask; openTask: SharedProps["openTask"]; disabled: boolean; sharedProject?: boolean;
 }) {
   return <article className={"v11-task-row status-" + task.status + (task.status === "completed" ? " is-completed" : "")}>
     <CompleteControl task={task} updateTask={updateTask} disabled={disabled} />
@@ -168,7 +171,7 @@ function CompactRow({ task, projects, updateTask, openTask, disabled, childrenBy
       </button>
       <PriorityControl task={task} updateTask={updateTask} disabled={disabled} />
       <div className="v11-task-row-meta">
-        <div className="v11-task-row-project"><ProjectControl task={task} projects={projects} updateTask={updateTask} disabled={disabled} /></div>
+        <div className="v11-task-row-project"><ProjectControl task={task} projects={projects} updateTask={updateTask} disabled={disabled} sharedProject={sharedProject} /></div>
         <StatusControl task={task} updateTask={updateTask} disabled={disabled} />
       </div>
       {task.due_at && <span className="v11-task-date" title={t("Vencimiento")}><CalendarDays size={13} aria-hidden="true" />{formatDate(task.due_at.slice(0, 10))}</span>}
@@ -203,7 +206,7 @@ export function TaskTable({ tasks, defaultSort = "updated_at", ...props }: Share
   if (!tasks.length) return <EmptyTasks emptyFiltered={props.emptyFiltered} onClearFilters={props.onClearFilters} />;
   if (compact) return <div className="v11-task-list" role="region" aria-label={t("Lista de tareas")}>
     {sorted.map((task) => <CompactRow key={task.id} task={task} projects={props.data.projects} updateTask={update}
-      openTask={props.openTask} disabled={pending.has(task.id)} childrenByParent={children} pending={pending} />)}
+      openTask={props.openTask} disabled={pending.has(task.id)} childrenByParent={children} pending={pending} sharedProject={props.sharedProject} />)}
   </div>;
   return <div className="table-wrap v11-task-table"><table aria-label={t("Tabla de tareas")}>
     <thead><tr>{[["title", "Tarea"], ["priority", "Prioridad"], ["project_id", "Proyecto"], ["status", "Estado"], ["updated_at", "Actualizada"], ["due_at", "Vencimiento"]].map(([key, label]) =>
@@ -213,7 +216,7 @@ export function TaskTable({ tasks, defaultSort = "updated_at", ...props }: Share
         <button type="button" className="table-title" onClick={() => props.openTask(task)}>{task.parent_task_id && "↳ "}{task.title}</button></div>
         <SubtaskList task={task} childrenByParent={children} pending={pending} updateTask={update} openTask={props.openTask} /></td>
       <td className="v11-priority-cell"><PriorityControl task={task} updateTask={update} disabled={pending.has(task.id)} /></td>
-      <td><ProjectControl task={task} projects={props.data.projects} updateTask={update} disabled={pending.has(task.id)} /></td>
+      <td><ProjectControl task={task} projects={props.data.projects} updateTask={update} disabled={pending.has(task.id)} sharedProject={props.sharedProject} /></td>
       <td><StatusControl task={task} updateTask={update} disabled={pending.has(task.id)} /></td>
       <td className="muted">{formatDate(task.updated_at, props.data.user.timezone)}</td>
       <td><input type="date" aria-label={t("Vencimiento de ") + task.title} value={task.due_at?.slice(0, 10) ?? ""} disabled={pending.has(task.id)}

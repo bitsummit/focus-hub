@@ -130,6 +130,13 @@ El pool tiene cuatro conexiones por defecto (`PG_POOL_MAX`, 1–20), timeout de
 conexión de 5 s, de consulta de 15 s y de lock de 10 s. `AsyncLocalStorage` asocia
 cada transacción a un único cliente hasta COMMIT/ROLLBACK; las transacciones
 anidadas usan savepoints. No lanzar trabajo sin esperar dentro de una transacción.
+Las rutas de colaboración viven en `server/sharing.ts`. La cabecera
+`X-Focus-Workspace` selecciona un espacio de la cuenta autenticada. Sin ella se usa
+el espacio personal. Cada proyecto nuevo compartido tiene su propio espacio.
+La migración 003 conserva los espacios existentes como personales y añade la
+tabla de invitaciones. La aceptación consume el hash y concede membresía en
+una sola transacción.
+
 Cada acceso de dominio comprueba membresía y bloquea la fila del workspace:
 mutadores `FOR UPDATE`, lecturas `FOR SHARE`. Esto serializa validación/cambio
 entre procesos del mismo espacio y mantiene snapshots coherentes, permitiendo
@@ -244,8 +251,7 @@ servidor; mejorar ese tipado es trabajo separado de la organización del fronten
 El pool asíncrono y los locks de PostgreSQL permiten coordinación entre procesos,
 pero no certifican escalado multiinstancia ni grandes historiales. No hay
 paginación del backend para tareas/eventos ni virtualización general; el diario
-pagina en cliente. Hay aislamiento de workspace comprobado, pero no gestión
-multiusuario, invitaciones, roles colaborativos ni recuperación remota de cuenta.
+pagina en cliente. Cada proyecto compartido separa datos y membresía de los espacios personales. La recuperación remota de cuenta sigue pendiente.
 La previsualización JSON es de solo lectura y comprueba colecciones, no integridad
 completa. No hay importación de JSON de dominio/Notion; restaurar requiere el backup completo
 PostgreSQL (o importar conscientemente una copia SQLite compatible).

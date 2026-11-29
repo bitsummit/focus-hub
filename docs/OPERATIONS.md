@@ -9,7 +9,7 @@ argumentos de comandos ni archivos versionados.
 ## Abrir y reabrir Codespaces
 
 1. Abre la rama permanente
-   [`dev/focus-hub-v1.1-ux-readiness`](https://github.com/bitsummit/focus-hub/tree/dev/focus-hub-v1.1-ux-readiness).
+   [`dev-v1.2`](https://github.com/bitsummit/focus-hub/tree/dev-v1.2).
 2. Para conservar datos, usa **Code → Codespaces → tu Codespace existente**, también
    disponible en [github.com/codespaces](https://github.com/codespaces). Crear otro
    entorno no recupera datos del anterior. Uno nuevo usa `.devcontainer/devcontainer.json`
@@ -174,6 +174,15 @@ mantenimiento; no se ha configurado la separación runtime/migraciones de produc
 El archivo de acceso antiguo se conserva como histórico y no es un gestor de claves
 para el destino adoptado; guarda la contraseña vigente de la aplicación por separado.
 
+## Activar los proyectos compartidos
+
+Con `dev-v1.2` instalada en Codespaces, confirma que el secreto privado
+`DATABASE_URL` sigue apuntando a `focus-db-dev`. Detén el proceso de Focus.,
+conserva una copia verificada de esa base y ejecuta `npm run db:migrate` antes de
+reiniciar. La migración 003 es aditiva para los datos de los espacios personales.
+El puerto puede mantenerse privado para verificar con dos sesiones de Focus.
+La invitación de la app no concede acceso al puerto de Codespaces.
+
 ## Validación real de Neon `focus-db-dev`
 
 La compatibilidad PostgreSQL local no valida Neon. Sin URL privada disponible y
@@ -252,7 +261,7 @@ cualquier apagado. Un archivo SQLite de acceso anterior no se transforma automá
 
 ## Actualizar la única rama dev
 
-`dev/focus-hub-v1.1-ux-readiness` es la dev permanente; `main` contiene la integración
+`dev-v1.2` es la dev permanente; `main` contiene la integración
 estable. No crear una rama llamada `dev`, ramas por tarea ni worktrees. Publicar cambios
 requiere autorización; integrar dev → main requiere revisión y aprobación expresa.
 
@@ -263,8 +272,8 @@ resuelve su integración antes de actualizar:
 git status
 git remote set-branches origin '*'
 git fetch --prune origin
-git switch dev/focus-hub-v1.1-ux-readiness
-git merge --ff-only origin/dev/focus-hub-v1.1-ux-readiness
+git switch dev-v1.2
+git merge --ff-only origin/dev-v1.2
 ```
 
 Esto actualiza también clones que antes solo seguían `main`. Si falla el cambio o el
@@ -511,8 +520,8 @@ no una copia administrativa restaurable completa.
 - Móvil y ordenador comparten URL/base mientras el Codespace está activo. Protege GitHub
   con MFA y conserva el puerto privado. Retención y cuotas dependen de GitHub.
 
-Neon PostgreSQL es el proveedor gestionado previsto, sin recursos ni credenciales reales
-configurados. Un futuro entorno estable necesita Node privado compilado, HTTPS,
+Neon PostgreSQL es el proveedor gestionado de desarrollo. El Codespace recibe
+su conexión mediante `DATABASE_URL`. Un futuro entorno estable necesita Node privado compilado, HTTPS,
 PostgreSQL duradero separado de DEV/tests, secretos externos, roles de mínimo privilegio,
 backups/PITR acordados y recuperaciones ensayadas. Revisar costes y límites antes de
 aprovisionar; no prometer gratuidad permanente. No hay Cloud Run, Better Auth ni despliegue

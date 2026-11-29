@@ -9,7 +9,7 @@ import {createTestDatabase} from './postgres-fixture.ts';
 import {createOwner} from '../server/auth.ts';
 import {Domain} from '../server/domain.ts';
 import {RECOVERY_TABLES} from '../server/data-tables.ts';
-import {backupPostgres} from '../server/postgres-recovery.ts';
+import {backupPostgres,restorePostgres} from '../server/postgres-recovery.ts';
 import {rehearsePostgresRecovery} from '../server/recovery-rehearsal.ts';
 
 async function fixture(){
@@ -41,6 +41,33 @@ test('recovery rehearsal restores all canonical cells, revokes only cloned sessi
   assert.ok(result.backupSha256.length===64);assert.ok(!JSON.stringify(result).includes(f.password));assert.ok(!JSON.stringify(result).includes('password_hash'));
   assert.deepEqual(await rows(f.db),before);assert.deepEqual(await recoverySchemas(f.db),schemas);assert.deepEqual(readFileSync(f.backup),bytes);
  }finally{await f.close();}
+});
+
+test('PostgreSQL recovery roundtrip retains workspace flags and the pending invitation hash',async()=>{
+ const source=await fixture();
+ const target=await createTestDatabase();
+ try{
+  const user=(await source.db.one<{id:string}>('SELECT id FROM users'))!;
+  const workspaceId=randomUUID(), invitationId=randomUUID();
+  const digest=createHash('sha256').update('fictional-pending-token').digest('hex');
+  const createdAt='2026-11-14T00:00:00.000Z';
+  await source.db.run('INSERT INTO workspaces(id,name,owner_user_id,created_at,is_personal) VALUES($1,$2,$3,$4,FALSE)',[workspaceId,'Fictional shared project',user.id,createdAt]);
+  await source.db.run('INSERT INTO workspace_members(workspace_id,user_id,role,created_at) VALUES($1,$2,$3,$4)',[workspaceId,user.id,'owner',createdAt]);
+  await source.db.run('INSERT INTO projects(id,workspace_id,name,slug,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$5)',[randomUUID(),workspaceId,'Fictional shared project','fictional-shared-project',createdAt]);
+  await source.db.run('INSERT INTO invitations(id,workspace_id,email,token_hash,expires_at) VALUES($1,$2,$3,$4,$5)',[invitationId,workspaceId,'pending@example.test',digest,'2030-01-01T00:00:00.000Z']);
+  const backup=join(source.dir,'shared-backup.json');
+  await backupPostgres(source.db,backup);
+  const restored=await restorePostgres(target.db,backup);
+  assert.equal(restored.counts.invitations,1);
+  assert.deepEqual(await target.db.all('SELECT id,is_personal FROM workspaces ORDER BY id'),await source.db.all('SELECT id,is_personal FROM workspaces ORDER BY id'));
+  assert.deepEqual(await target.db.all('SELECT * FROM invitations'),await source.db.all('SELECT * FROM invitations'));
+  const rehearsal=await rehearsePostgresRecovery(source.url,source.schema,backup);
+  assert.equal(rehearsal.counts.invitations,1);
+  assert.equal(rehearsal.integrity,'ok');
+ }finally{
+  await target.close();
+  await source.close();
+ }
 });
 
 test('recovery rehearsal cleans only its temporary schema after relational restore failure',async()=>{

@@ -66,27 +66,31 @@ export function DashboardPage(props: WorkspaceProps & { go: (p: Page, path?: str
           <FocusPanel {...props} type="daily" date={today} />
         </section>
       </div>
-      <div className="section-heading">
-        <div>
-          <h2>{tr("Objetivos estratégicos")}</h2>
-        </div>
-        <button className="text-button" onClick={() => go("projects")}>{tr("Gestionar objetivos")}<ArrowUpRight size={15} />
-        </button>
-      </div>
-      <div className="goal-grid">
-        {goals.slice(0, 4).map((g) => (
-          <GoalCard key={g.id} goal={g} data={data} />
-        ))}
-        {!goals.length && (
-          <div className="panel full">
-            <Empty
-              title={tr("Sin objetivos activos")}
-              text={tr("Define un objetivo y sus hitos en Proyectos.")}
-              icon={Target}
-            />
+      {!props.sharedProject && (
+        <>
+          <div className="section-heading">
+            <div>
+              <h2>{tr("Objetivos estratégicos")}</h2>
+            </div>
+            <button className="text-button" onClick={() => go("projects")}>{tr("Gestionar objetivos")}<ArrowUpRight size={15} />
+            </button>
           </div>
-        )}
-      </div>
+          <div className="goal-grid">
+            {goals.slice(0, 4).map((g) => (
+              <GoalCard key={g.id} goal={g} data={data} />
+            ))}
+            {!goals.length && (
+              <div className="panel full">
+                <Empty
+                  title={tr("Sin objetivos activos")}
+                  text={tr("Define un objetivo y sus hitos en Proyectos.")}
+                  icon={Target}
+                />
+              </div>
+            )}
+          </div>
+        </>
+      )}
       <div className="section-heading">
         <div>
           <h2>{tr("Proyectos activos ")}<span className="count">{active.length}</span>
@@ -108,7 +112,7 @@ export function DashboardPage(props: WorkspaceProps & { go: (p: Page, path?: str
           <div className="panel full">
             <Empty
               title={tr("Sin proyectos activos")}
-              text={tr("Crea un proyecto para organizar tus tareas.")}
+              text={props.sharedProject ? "" : tr("Crea un proyecto para organizar tus tareas.")}
               icon={FolderOpen}
             />
           </div>

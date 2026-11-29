@@ -74,7 +74,7 @@ before integrating; distinguish passed, failed, skipped and unexecuted checks.
 
 ## Git policy
 
-- Only `main` and `dev/focus-hub-v1.1-ux-readiness` are permanent remote branches.
+- Use `main` for stable releases and `dev-v1.2` for active development.
 - Work directly on the existing permanent development branch. Do not create task,
   feature or agent branches, extra worktrees, or rename dev to another identifier.
 - Commit/push routine work there when authorized; no per-task Pull Request.

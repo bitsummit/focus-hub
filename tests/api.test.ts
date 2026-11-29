@@ -305,7 +305,7 @@ test('PostgreSQL migrations repeat safely, require explicit initialization, and 
  const {migrateDatabase,verifyMigrations}=await import('../server/db.ts');
  const emptySchema=`focus_test_${randomUUID().replaceAll('-','')}`;
  try{
-  const before=await verifyMigrations(db);assert.equal(before.length,2);
+  const before=await verifyMigrations(db);assert.deepEqual(before.map(migration=>migration.version),[1,2,3]);
   await migrateDatabase(db);await migrateDatabase(db);assert.deepEqual(await verifyMigrations(db),before);
   await db.exec(`CREATE SCHEMA "${emptySchema}"`);
   await assert.rejects(openDatabase(fixtureDB.url,{schema:emptySchema}),/migraciones/i);

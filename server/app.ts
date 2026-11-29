@@ -4,6 +4,7 @@ import {resolve} from 'node:path';
 import {existsSync} from 'node:fs';
 import {authMiddleware,publicUser,readSession,sameOrigin,setSession,clearSession,verifyPasswordAsync,type AuthRequest} from './auth.ts';
 import {Domain} from './domain.ts';
+import {registerInviteAcceptance,registerSharing} from './sharing.ts';
 import {loginChallenges} from './login-challenge.ts';
 import {loginLimiter} from './login-limiter.ts';
 import {transaction} from './db.ts';
@@ -19,6 +20,7 @@ export function createApp(db:Database,options:{frontend?:express.RequestHandler[
  app.get('/api/health',async(_req,res)=>{try{await db.query('SELECT 1');res.json({status:'ok'});}catch{res.status(503).json({status:'unavailable'});}});
  const challenge=loginChallenges();
  app.get('/api/session/challenge',challenge.issue);
+ registerInviteAcceptance(app,db,challenge);
  const attempts=loginLimiter();
  app.post('/api/session',async(req,res)=>{
   if(!req.is('application/json')||!challenge.validate(req)){res.status(403).json({code:'LOGIN_CSRF',message:'Actualiza el acceso e inténtalo de nuevo'});return;}
@@ -41,6 +43,7 @@ export function createApp(db:Database,options:{frontend?:express.RequestHandler[
  });
  app.get('/api/session',async(req,res)=>{const session=await readSession(db,req);if(!session){res.status(401).json({code:'UNAUTHENTICATED',message:'Inicia sesión para continuar'});return;}const row=await db.one('SELECT * FROM users WHERE id=$1',[session.user_id]);if(!row){res.status(401).end();return;}res.json({user:publicUser(row),csrfToken:session.csrf_token});});
  app.use('/api',authMiddleware(db));
+ registerSharing(app,db);
  app.delete('/api/session',async(req:AuthRequest,res)=>{await db.run('DELETE FROM sessions WHERE id_hash=$1',[req.session!.id_hash]);clearSession(res);res.json({ok:true});});
  const domain=(req:Request)=>new Domain(db,(req as AuthRequest).auth!);
  app.get('/api/state',async(req,res)=>res.json(await domain(req).snapshot()));

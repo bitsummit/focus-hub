@@ -27,6 +27,11 @@ function rows(db: DatabaseSync, omitLanguage = false) {
 async function pgRows(db: Database, omitLanguage = false): Promise<Record<string, any[]>> {
     return Object.fromEntries(await Promise.all(RECOVERY_TABLES.map(async (table) => [table, (await db.all(`SELECT * FROM ${table} ORDER BY ${table === 'workspace_members' ? 'workspace_id,user_id' : table === 'idempotency_keys' ? 'workspace_id,request_id' : table === 'sessions' ? 'id_hash' : 'id'}`)).map(row => {
             const {storage_order,...original}=row; row=original;
+            if (table === 'workspaces') {
+                const {is_personal,...legacy}=row;
+                assert.equal(is_personal,true);
+                return legacy;
+            }
             if (table === 'users' && omitLanguage) {
                 const { language, ...legacy } = row;
                 return legacy;

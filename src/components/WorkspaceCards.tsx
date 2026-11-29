@@ -149,6 +149,7 @@ export function MilestoneList({
           key={edit.id}
           kind="milestone"
           data={props.data}
+          sharedProject={props.sharedProject}
           initial={edit}
           onSave={async (body) => {
             if (await props.mutate("/api/milestones/" + edit.id, "PATCH", body))

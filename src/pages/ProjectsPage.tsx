@@ -10,23 +10,34 @@ import { requestId } from "../lib/tasks";
 import { PageHeading, Empty, TaskLine } from "../components/WorkspaceUI";
 import { GoalCard, ProjectCard, MilestoneList } from "../components/WorkspaceCards";
 import { EntityForm } from "../components/EntityForm";
+import { ProjectAccess, SharedProjectForm, type ProjectAccessProps } from "../components/ProjectAccess";
+import { type WorkspaceListing } from "../lib/workspaces";
 
 export function ProjectsPage({
   selectedId,
   go,
+  sharedWorkspaces,
+  chooseWorkspace,
+  createSharedProject,
+  access,
   ...props
 }: WorkspaceProps & {
   selectedId: string | null;
   go: (p: Page, path?: string) => void;
+  sharedWorkspaces: WorkspaceListing[];
+  chooseWorkspace: (id: string) => void;
+  createSharedProject: (name: string) => Promise<void>;
+  access?: ProjectAccessProps;
 }) {
   const { data, mutate } = props,
-    [create, setCreate] = useState(false),
+    [create, setCreate] = useState<"personal" | "shared" | null>(null),
     [showArchived, setShowArchived] = useState(false),
     [view, setView] = useState("cards");
-  const project = data.projects.find((p) => p.id === selectedId);
-  if (selectedId && project)
+  const project = data.projects.find((p) => p.id === selectedId) ??
+    (props.sharedProject ? data.projects[0] : undefined);
+  if (project)
     return (
-      <ProjectDetail key={project.id} project={project} {...props} go={go} />
+      <ProjectDetail key={project.id} project={project} {...props} go={go} access={access} />
     );
   return (
     <>
@@ -34,18 +45,25 @@ export function ProjectsPage({
         title={tr("Proyectos y objetivos")}
         subtitle={tr("Proyectos, objetivos e hitos.")}
         action={
-          <button className="button primary" onClick={() => setCreate(!create)}>
-            <Plus size={16} />{tr("Nuevo proyecto")}</button>
+          <div className="collaboration-actions">
+            <button className="button" onClick={() => setCreate(create === "shared" ? null : "shared")}>
+              {tr("Nuevo proyecto compartido")}
+            </button>
+            <button className="button primary" onClick={() => setCreate(create === "personal" ? null : "personal")}>
+              <Plus size={16} />{tr("Nuevo proyecto")}
+            </button>
+          </div>
         }
       />
-      {create && (
+      {create === "shared" && <SharedProjectForm onCreate={createSharedProject} onClose={() => setCreate(null)} />}
+      {create === "personal" && (
         <EntityForm
           kind="project"
           data={data}
           onSave={async (body) => {
-            if (await mutate("/api/projects", "POST", body)) setCreate(false);
+            if (await mutate("/api/projects", "POST", body)) setCreate(null);
           }}
-          onCancel={() => setCreate(false)}
+          onCancel={() => setCreate(null)}
         />
       )}
       <div className="section-heading">
@@ -152,7 +170,19 @@ export function ProjectsPage({
           )}
         </div>
       )}
-      <GoalsManager {...props} />
+      {sharedWorkspaces.length > 0 &&
+        <>
+          <div className="section-heading"><h2>{tr("Proyectos compartidos")}</h2></div>
+          <div className="panel journal-days">
+            {sharedWorkspaces.map(workspace => (
+              <button key={workspace.id} disabled={props.busy} onClick={() => chooseWorkspace(workspace.id)}>
+                <FolderOpen size={16} />{workspace.name}<ArrowUpRight size={15} />
+              </button>
+            ))}
+          </div>
+        </>
+      }
+      {!props.sharedProject && <GoalsManager {...props} />}
     </>
   );
 }
@@ -271,8 +301,9 @@ function GoalsManager(props: WorkspaceProps) {
 function ProjectDetail({
   project,
   go,
+  access,
   ...props
-}: WorkspaceProps & { project: Project; go: (p: Page, path?: string) => void }) {
+}: WorkspaceProps & { project: Project; go: (p: Page, path?: string) => void; access?: ProjectAccessProps }) {
   const { data, mutate } = props,
     [editing, setEditing] = useState(false),
     [newTask, setNewTask] = useState(""),
@@ -288,15 +319,15 @@ function ProjectDetail({
     );
   return (
     <>
-      <button className="text-button back-link" onClick={() => go("projects")}>
-        <ChevronLeft size={16} />{tr("Todos los proyectos")}</button>
+      {!props.sharedProject && <button className="text-button back-link" onClick={() => go("projects")}>
+        <ChevronLeft size={16} />{tr("Todos los proyectos")}</button>}
       <PageHeading
         eyebrow={
           project.status === "archived"
             ? tr("PROYECTO ARCHIVADO")
             : project.status === "on_hold"
               ? tr("PROYECTO EN PAUSA")
-              : tr("TU PRÓXIMO GRAN PASO")
+              : tr(props.sharedProject ? "PROYECTO COMPARTIDO" : "TU PRÓXIMO GRAN PASO")
         }
         title={project.name}
         subtitle={
@@ -310,6 +341,7 @@ function ProjectDetail({
         <EntityForm
           kind="project"
           data={data}
+          sharedProject={props.sharedProject}
           initial={project}
           onSave={async (body) => {
             if (await mutate("/api/projects/" + project.id, "PATCH", body))
@@ -329,6 +361,7 @@ function ProjectDetail({
           <span>{tr("Fecha objetivo: ")}{niceDate(project.target_date)}</span>
         )}
       </div>
+      {access && <ProjectAccess {...access} timezone={data.user.timezone} />}
       <div className="status-summary">
         {STATUSES.map((s) => (
           <div key={s}>
@@ -346,6 +379,7 @@ function ProjectDetail({
         <EntityForm
           kind="milestone"
           data={data}
+          sharedProject={props.sharedProject}
           initial={{
             project_id: project.id,
             goal_id: project.goal_id,

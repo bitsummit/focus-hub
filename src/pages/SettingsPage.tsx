@@ -5,9 +5,9 @@ import { type WorkspaceProps } from "../app/types";
 import { PageHeading, PanelTitle } from "../components/WorkspaceUI";
 
 export function SettingsPage({
-  read,
+  scopedFetch,
   ...props
-}: WorkspaceProps & { read: (path: string, init?: RequestInit) => Promise<any> }) {
+}: WorkspaceProps & { scopedFetch: (path: string) => Promise<Response> }) {
   const { data, mutate } = props,
     [name, setName] = useState(data.user.display_name),
     [timezone, setTimezone] = useState(data.user.timezone),
@@ -22,11 +22,7 @@ export function SettingsPage({
   const download = async (format: string) => {
     try {
       setError("");
-      const response = await fetch("/api/export?format=" + format, {
-        credentials: "same-origin",
-      });
-      if (!response.ok)
-        throw new Error("No se ha podido exportar. Inténtalo de nuevo.");
+      const response = await scopedFetch("/api/export?format=" + format);
       const blob = await response.blob(),
         url = URL.createObjectURL(blob),
         a = document.createElement("a");

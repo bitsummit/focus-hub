@@ -90,7 +90,8 @@ export class Domain {
     // Shared locks keep snapshots coherent while allowing concurrent readers.
     private async access<T>(write: boolean, action: () => Promise<T>): Promise<T> {
         return await transaction(this.db, async () => {
-            const membership = await this.db.one(`SELECT w.id FROM workspaces w JOIN workspace_members m ON m.workspace_id=w.id WHERE w.id=$1 AND m.user_id=$2 FOR ${write ? 'UPDATE' : 'SHARE'} OF w`, [this.ws, this.uid]);
+            const workspace = await this.db.one(`SELECT id FROM workspaces WHERE id=$1 FOR ${write ? 'UPDATE' : 'SHARE'}`, [this.ws]);
+            const membership = workspace && await this.db.one('SELECT 1 FROM workspace_members WHERE workspace_id=$1 AND user_id=$2', [this.ws, this.uid]);
             if (!membership)
                 fail('Espacio no disponible.', 403, 'FORBIDDEN');
             return await action();
@@ -101,6 +102,10 @@ export class Domain {
     }
     private get uid() {
         return this.context.user_id;
+    }
+    private async sharedProject(): Promise<string | null> {
+        const row = await this.one('SELECT p.id FROM projects p JOIN workspaces w ON w.id=p.workspace_id WHERE w.id=$1 AND NOT w.is_personal', this.ws);
+        return row?.id ?? null;
     }
     private async user(): Promise<User> {
         return await this.one('SELECT id,email,display_name,timezone,theme,preferred_task_view,week_start_day,language,created_at FROM users WHERE id=$1', this.uid) as User;
@@ -193,6 +198,7 @@ export class Domain {
     }
     private async createTask(input: CaptureInput, projectContext: string | null = null, parentContext: string | null = null): Promise<Task> {
         const parsed = await this.parsedCapture(input.text, input.project_id === undefined ? projectContext : await this.reference('projects', input.project_id));
+        parsed.project_id = await this.sharedProject() ?? parsed.project_id;
         if (input.priority !== undefined)
             parsed.priority = enumValue(input.priority, PRIORITIES, 'Prioridad');
         const parent = await this.reference('tasks', input.parent_task_id === undefined ? parentContext : input.parent_task_id);
@@ -232,7 +238,7 @@ export class Domain {
             if ('priority' in value)
                 changes.priority = enumValue(value.priority, PRIORITIES, 'Prioridad');
             if ('project_id' in value)
-                changes.project_id = await this.reference('projects', value.project_id);
+                changes.project_id = await this.reference('projects', value.project_id) ?? await this.sharedProject();
             if ('parent_task_id' in value) {
                 changes.parent_task_id = await this.reference('tasks', value.parent_task_id);
                 let cursor = changes.parent_task_id;
@@ -338,7 +344,11 @@ export class Domain {
         return this.access(true, async () => {
             if (!(kind in tables))
                 fail('Recurso inválido.');
+            const shared = await this.sharedProject();
+            if (shared && kind !== 'milestones')
+                fail('Este espacio corresponde a un único proyecto compartido.', 403, 'FORBIDDEN');
             const changes = await this.entityData(kind, input, true);
+            if (shared) changes.project_id = shared;
             if (kind === 'projects' && await this.one('SELECT id FROM projects WHERE workspace_id=$1 AND focus_ascii_fold(slug)=focus_ascii_fold($2)', this.ws, changes.slug))
                 fail('Ya existe ese código de proyecto.', 409, 'CONFLICT');
             if (kind === 'milestones' && !changes.project_id && !changes.goal_id)
@@ -358,6 +368,10 @@ export class Domain {
                 fail('Recurso inválido.');
             const original = await this.scoped(tables[kind], id);
             const changes = await this.entityData(kind, input, false);
+            if (kind === 'milestones') {
+                const shared = await this.sharedProject();
+                if (shared) changes.project_id = shared;
+            }
             const merged = { ...original, ...changes };
             if (kind === 'projects' && changes.slug && await this.one('SELECT id FROM projects WHERE workspace_id=$1 AND focus_ascii_fold(slug)=focus_ascii_fold($2) AND id<>$3', this.ws, changes.slug, id))
                 fail('Ya existe ese código de proyecto.', 409, 'CONFLICT');

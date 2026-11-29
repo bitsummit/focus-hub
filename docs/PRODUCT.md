@@ -97,6 +97,17 @@ a matching child without a matching ancestor remains an independent result.
 Board counts count top-level visible blocks, not every nested row; a child may
 have a different status from its containing parent column. Cycles are rejected.
 
+## Invitation-only collaboration
+
+Create a shared project from Projects, switch to it and generate a link for a
+specific email address. The owner sends the link manually. Each link expires
+after seven days, is single use and can be cancelled. Existing accounts sign in
+with the invited email before accepting. The owner can revoke membership.
+
+Members can edit the same tasks and milestones. Journals and focus selections
+remain scoped to their author. Each new shared project has a dedicated workspace.
+Existing personal projects cannot be converted in this release.
+
 ## Projects, strategic goals and milestones
 
 Projects can be created with a name only. Optional metadata includes description,
@@ -196,8 +207,7 @@ schema/relationship validator or importer. A recoverable full PostgreSQL backup 
 separate operational mechanism; see [OPERATIONS.md](OPERATIONS.md).
 
 The following are not implemented promises: bulk task actions, destructive JSON
-import, Notion integration, Google/ChatGPT sign-in, shared-workspace collaboration
-UI, offline writes or production hosting.
+import, Notion integration, Google/ChatGPT sign-in, offline writes or production hosting.
 The current runtime is Node/PostgreSQL, not Sites/D1. Snapshot loading is not server
 paginated; the journal's 15-day pagination limits rendering, not downloaded data.
 Task field updates follow last-write-wins; journal revision checking does not

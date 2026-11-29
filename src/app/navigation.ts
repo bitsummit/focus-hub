@@ -22,10 +22,12 @@ export const nav: { key: Page; path: string; label: string; icon: typeof Home }[
 
 export function pathState() {
   const path = location.pathname;
-  const page = Number(new URLSearchParams(location.search).get("page") ?? 1);
+  const query = new URLSearchParams(location.search);
+  const page = Number(query.get("page") ?? 1);
   const section = nav.find((n) => path === n.path || path.startsWith(n.path + "/"));
   return {
     page: section?.key ?? "tasks",
+    workspaceId: query.get("espacio"),
     journalPage: Number.isSafeInteger(page) && page > 0 ? page : 1,
     projectId: path.startsWith("/projects/") ? path.split("/")[2] : null,
     journalDate:

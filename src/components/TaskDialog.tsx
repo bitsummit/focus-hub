@@ -148,6 +148,7 @@ export function TaskDialog({
             <label>{tr("Proyecto")}<ProjectSelect
                 aria-label={tr("Proyecto")}
                 value={draft.project_id}
+                disabled={props.sharedProject}
                 projects={data.projects}
                 taskTitle={draft.title}
                 onChange={projectId => set("project_id", projectId)}

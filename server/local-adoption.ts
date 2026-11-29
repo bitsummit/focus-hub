@@ -1,9 +1,8 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {closeSync,fsyncSync,linkSync,lstatSync,mkdirSync,openSync,readFileSync,realpathSync,unlinkSync,writeFileSync} from 'node:fs';
 import {dirname,join,resolve} from 'node:path';
-import {RECOVERY_TABLES} from './data-tables.ts';
 import {transaction,type Database} from './db.ts';
-import {verifyPostgresBackup} from './postgres-recovery.ts';
+import {postgresRecoveryTables,verifyPostgresBackup} from './postgres-recovery.ts';
 
 export class LocalAdoptionError extends Error {}
 export type LocalDatabaseKind='demo'|'dev';
@@ -58,11 +57,12 @@ export async function adoptLocalPostgres(db:Database,options:{kind:LocalDatabase
  return transaction(db,async()=>{
   // SHARE prevents writes while comparing and publishing the binding. Operators
   // must stop writers first; no process is killed by this tool.
-  await db.query(`LOCK TABLE ${RECOVERY_TABLES.join(',')} IN SHARE MODE`);
+  const tables=postgresRecoveryTables(backup.migrations);
+  await db.query(`LOCK TABLE ${tables.join(',')} IN SHARE MODE`);
   await validateAdoptedTarget(db,options.expectedRole);
   const ledger=await db.all('SELECT version,name,checksum FROM schema_migrations ORDER BY version');
   if(canonical(ledger)!==canonical(backup.migrations))throw new LocalAdoptionError('Las migraciones del backup y del destino no coinciden.');
-  for(const table of RECOVERY_TABLES){
+  for(const table of tables){
    if(table==='sessions')continue; // Login/logout after backup does not change business data.
    if(canonical(await db.all(`SELECT * FROM ${table}`))!==canonical(backup.tables[table]))throw new LocalAdoptionError('Los datos del destino no coinciden con el backup. Detén escritores y crea una copia actualizada.');
   }

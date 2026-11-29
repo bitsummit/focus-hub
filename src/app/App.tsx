@@ -8,6 +8,7 @@ import { t as tr, getLanguage, setLanguage, subscribeLanguage, translateError } 
 import { type Page, nav, pathState } from "./navigation";
 import { todayIn } from "../lib/dates";
 import { requestId } from "../lib/tasks";
+import { invitationFromUrl, sharedProjectPath, withWorkspace, type SharedProjectLocation, type WorkspaceListing } from "../lib/workspaces";
 import { Filters } from "../components/TaskFilters";
 import { TaskDialog } from "../components/TaskDialog";
 import { LoginPage } from "../pages/LoginPage";
@@ -19,10 +20,32 @@ import { ArchivePage } from "../pages/ArchivePage";
 import { SettingsPage } from "../pages/SettingsPage";
 import { TasksPage } from "../pages/TasksPage";
 
+class RequestError extends Error {
+  constructor(message: string, public status: number) { super(message); }
+}
+
+async function apiFetch(path: string, init?: RequestInit, workspaceId?: string) {
+  const headers = new Headers(init?.headers);
+  if (workspaceId) headers.set("X-Focus-Workspace", workspaceId);
+  const response = await fetch(path, { credentials: "same-origin", ...init, headers });
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new RequestError(data?.message || tr("No se ha podido conectar con el servidor."), response.status);
+  }
+  return response;
+}
+
+async function readAccount(path: string, init?: RequestInit) {
+  const response = await apiFetch(path, init);
+  return response.status === 204 ? null : response.json();
+}
+
 export function App() {
   useSyncExternalStore(subscribeLanguage, getLanguage, getLanguage);
   const [session, setSession] = useState<Session | null>(null),
     [snapshot, setSnapshot] = useState<Snapshot | null>(null),
+    [workspaces, setWorkspaces] = useState<WorkspaceListing[]>([]),
+    [invitation, setInvitation] = useState(invitationFromUrl),
     [ready, setReady] = useState(false),
     [error, setError] = useState(""),
     [connectionError, setConnectionError] = useState(""),
@@ -44,6 +67,7 @@ export function App() {
     return () => clearTimeout(timer);
   }, [busy > 0]);
   const capturePending = useRef(false);
+  const activeWorkspace = useRef<WorkspaceListing | undefined>(undefined);
   const pendingTaskIds = useRef(new Set<string>());
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
@@ -56,58 +80,98 @@ export function App() {
     [statusFilter, setStatusFilter] = useState(""),
     [priorityFilter, setPriorityFilter] = useState(""),
     [taskView, setTaskView] = useState<"board" | "table">("table");
-  const read = useCallback(async (path: string, init?: RequestInit) => {
-    const r = await fetch(path, { credentials: "same-origin", ...init });
-    if (!r.ok) {
-      const data = await r.json().catch(() => ({
-        message: tr("No se ha podido conectar con el servidor."),
-      }));
-      if (r.status === 401) {
+  const scopedFetch = useCallback(async (path: string, init?: RequestInit) => {
+    try {
+      return await apiFetch(path, init, activeWorkspace.current?.id);
+    } catch (error) {
+      if (error instanceof RequestError && error.status === 401) {
+        activeWorkspace.current = undefined;
         setSession(null);
         setSnapshot(null);
       }
-      throw new Error(data.message || `Error ${r.status}`);
+      throw error;
     }
-    const data = r.status === 204 ? null : await r.json();
+  }, []);
+  const read = useCallback(async (path: string, init?: RequestInit) => {
+    const response = await scopedFetch(path, init);
+    const data = response.status === 204 ? null : await response.json();
     if (data?.user?.language) setLanguage(data.user.language);
     return data;
+  }, [scopedFetch]);
+  const loadWorkspaces = useCallback(async () => {
+    const { workspaces }: { workspaces: WorkspaceListing[] } = await readAccount("/api/workspaces");
+    setWorkspaces(workspaces);
+    return workspaces;
   }, []);
-  const refresh = useCallback(async () => {
+  const loadAccount = useCallback(async (s: Session) => {
+    if (s.user.language) setLanguage(s.user.language);
+    const options = await loadWorkspaces();
+    const route = pathState();
+    const workspace = options.find(option => option.id === route.workspaceId) ??
+      options.find(option => option.project_id && option.project_id === route.projectId) ??
+      options.find(option => option.is_personal);
+    if (!workspace) throw new Error("No tienes acceso a ningún espacio.");
+    activeWorkspace.current = workspace;
     const data = await read("/api/state");
+    if (route.workspaceId && route.workspaceId !== workspace.id) {
+      history.replaceState({}, "", "/projects" + location.hash);
+      setRoute(pathState());
+      setConnectionError("Ya no tienes acceso a ese proyecto.");
+    }
     setSnapshot(data);
+    setSession(s);
+  }, [loadWorkspaces, read]);
+  const refresh = useCallback(async () => {
+    const previous = activeWorkspace.current;
+    const data = await read("/api/state");
+    if (previous === activeWorkspace.current) setSnapshot(data);
   }, [read]);
   useEffect(() => {
     (async () => {
       try {
-        const s = await read("/api/session");
-        setSession(s);
-        const data = await read("/api/state");
-        setSnapshot(data);
+        const s: Session = await readAccount("/api/session");
+        await loadAccount(s);
       } catch (e) {
-        if ((e as Error).message !== tr("No autenticado")) setError("");
+        if (!(e instanceof RequestError && e.status === 401)) setError((e as Error).message);
       } finally {
         setReady(true);
       }
     })();
-  }, [read]);
+  }, [loadAccount]);
   const reconnect = useCallback(async () => {
-    try { await refresh(); setConnectionError(""); }
-    catch (e) { setConnectionError((e as Error).message); }
-  }, [refresh]);
+    try {
+      await refresh();
+      await loadWorkspaces();
+      setConnectionError("");
+    } catch (error) {
+      if (error instanceof RequestError && error.status === 403 && !activeWorkspace.current?.is_personal) {
+        location.replace("/projects");
+        return;
+      }
+      setConnectionError((error as Error).message);
+    }
+  }, [refresh, loadWorkspaces]);
   useEffect(() => {
     if (!session) return;
     const onFocus = () => { void reconnect(); };
     window.addEventListener("focus", onFocus);
+    window.addEventListener("pageshow", onFocus);
     const id = setInterval(onFocus, 20000);
     return () => {
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("pageshow", onFocus);
       clearInterval(id);
     };
   }, [session, reconnect]);
   useEffect(() => {
     const fn = () => setRoute(pathState());
+    const onHashChange = () => setInvitation(invitationFromUrl());
     window.addEventListener("popstate", fn);
-    return () => window.removeEventListener("popstate", fn);
+    window.addEventListener("hashchange", onHashChange);
+    return () => {
+      window.removeEventListener("popstate", fn);
+      window.removeEventListener("hashchange", onHashChange);
+    };
   }, []);
   useEffect(() => {
     if (!snapshot) return;
@@ -133,10 +197,39 @@ export function App() {
     return () => window.removeEventListener("keydown", fn);
   }, []);
   const go = (page: Page, path?: string) => {
-    history.pushState({}, "", path ?? nav.find((n) => n.key === page)!.path);
+    const workspace = activeWorkspace.current;
+    const destination = path ?? (page === "projects" && workspace?.project_id
+      ? "/projects/" + encodeURIComponent(workspace.project_id)
+      : nav.find((n) => n.key === page)!.path);
+    history.pushState({}, "", workspace && !workspace.is_personal ? withWorkspace(destination, workspace.id) : destination);
     setRoute(pathState());
     setMore(false);
     window.scrollTo({ top: 0 });
+  };
+  const chooseWorkspace = (id: string) => {
+    if (id === activeWorkspace.current?.id) return;
+    const workspace = workspaces.find(option => option.id === id);
+    if (!workspace) return;
+    location.assign(workspace.project_id
+      ? sharedProjectPath({workspace_id: workspace.id, project_id: workspace.project_id})
+      : "/projects");
+  };
+  const createSharedProject = async (name: string) => {
+    const project: SharedProjectLocation = await read("/api/shared-projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": session!.csrfToken },
+      body: JSON.stringify({ name }),
+    });
+    location.assign(sharedProjectPath(project));
+  };
+  const logout = async () => {
+    await readAccount("/api/session", {
+      method: "DELETE",
+      headers: { "X-CSRF-Token": session!.csrfToken },
+    });
+    activeWorkspace.current = undefined;
+    setSession(null);
+    setSnapshot(null);
   };
   const mutate = async (
     path: string,
@@ -213,18 +306,29 @@ export function App() {
         <LoaderCircle className="spin" />
       </div>
     );
-  if (!session || !snapshot)
+  if (invitation || !session || !snapshot)
     return (
       <LoginPage
-        read={read}
-        onLogin={async (s) => {
-          setSession(s);
-          setError("");
-          await refresh();
+        key={invitation}
+        read={readAccount}
+        invitation={invitation}
+        session={session}
+        startupError={error}
+        onLogout={logout}
+        onDismiss={() => {
+          history.replaceState({}, "", location.pathname + location.search);
+          setInvitation("");
         }}
+        onLogin={async (s) => {
+          await loadAccount(s);
+          setError("");
+        }}
+        onAccept={(project) => location.replace(sharedProjectPath(project))}
       />
     );
   const data = snapshot,
+    workspace = activeWorkspace.current!,
+    sharedProject = !workspace.is_personal,
     today = todayIn(data.user.timezone),
     open = data.tasks.filter(
       (t) => !t.deleted_at && !["completed", "cancelled"].includes(t.status),
@@ -233,6 +337,7 @@ export function App() {
   const filterTasks = (tasks:Task[]) => tasks.filter(task=>filterTask(task,archiveFilters));
   const shared = {
     data,
+    sharedProject,
     mutate,
     updateTask,
     openTask: setEditor,
@@ -253,7 +358,7 @@ export function App() {
         >
           <BrandLogo size="compact" />
         </a>
-        <div className="workspace-label">{tr("TU ESPACIO PERSONAL")}</div>
+        <div className="workspace-label">{tr(sharedProject ? "PROYECTO COMPARTIDO" : "TU ESPACIO PERSONAL")}</div>
         <nav>
           {nav.map((n) => (
             <button
@@ -277,19 +382,14 @@ export function App() {
           </div>
           <div>
             <strong>{data.user.display_name}</strong>
-            <span>{tr("Espacio privado")}</span>
+            <span>{tr(sharedProject ? "Proyecto compartido" : "Espacio privado")}</span>
           </div>
           <button
             className="icon-button"
             aria-label={tr("Cerrar sesión")}
             onClick={async () => {
               try {
-                await read("/api/session", {
-                  method: "DELETE",
-                  headers: { "X-CSRF-Token": session.csrfToken },
-                });
-                setSession(null);
-                setSnapshot(null);
+                await logout();
               } catch (e) {
                 setError((e as Error).message);
               }
@@ -302,7 +402,15 @@ export function App() {
       <div className="main-shell">
         <header className="topbar">
           <BrandLogo size="compact" iconOnly className="mobile-header-brand" />
-          <span className="breadcrumb">{tr("Mi espacio ")}<ChevronRight size={13} />{" "}
+          {workspaces.length > 1 && <select className="workspace-select" aria-label={tr("Cambiar espacio")}
+            value={workspace.id} disabled={busy > 0}
+            onChange={event => chooseWorkspace(event.target.value)}>
+            {workspaces.map(option => <option key={option.id} value={option.id}>
+              {option.is_personal ? tr("Mi espacio personal") : option.name}
+            </option>)}
+          </select>}
+          <span className="breadcrumb">
+            {workspaces.length === 1 && <>{tr("Mi espacio ")}<ChevronRight size={13} />{" "}</>}
             <strong>{tr(nav.find((n) => n.key === route.page)?.label ?? "")}</strong>
           </span>
           <form className="quick-capture" onSubmit={quickCapture}>
@@ -329,7 +437,7 @@ export function App() {
             </button>
           </form>
           <span className="private-badge">
-            <span />{tr("Privado")}</span>
+            <span />{tr(sharedProject ? "Por invitación" : "Privado")}</span>
         </header>
         {(error || connectionError) && (
           <div role="alert" className="error-banner">
@@ -352,7 +460,10 @@ export function App() {
             statusFilter={statusFilter} setStatusFilter={setStatusFilter}
             priorityFilter={priorityFilter} setPriorityFilter={setPriorityFilter} />}
           {route.page === "projects" && (
-            <ProjectsPage {...shared} selectedId={route.projectId} go={go} />
+            <ProjectsPage {...shared} selectedId={route.projectId} go={go}
+              sharedWorkspaces={workspaces.filter(option => !option.is_personal)}
+              chooseWorkspace={chooseWorkspace} createSharedProject={createSharedProject}
+              access={sharedProject && workspace.role === "owner" ? {read, csrfToken: session.csrfToken} : undefined} />
           )}
           {route.page === "journal" && (route.journalDate ? (
             <>
@@ -391,7 +502,7 @@ export function App() {
             />
           )}
           {route.page === "settings" && (
-            <SettingsPage {...shared} read={read} />
+            <SettingsPage {...shared} scopedFetch={scopedFetch} />
           )}
         </main>
         <footer className="main-footer">
@@ -436,7 +547,8 @@ export function App() {
       >
         <Plus size={25} />
       </button>
-      <MobileQuickCapture open={captureSheet} onClose={()=>setCaptureSheet(false)} projects={data.projects} onCapture={input=>mutate("/api/tasks","POST",input,true)}/>
+      <MobileQuickCapture open={captureSheet} onClose={()=>setCaptureSheet(false)} projects={data.projects}
+        fixedProjectId={workspace.project_id ?? undefined} onCapture={input=>mutate("/api/tasks","POST",input,true)}/>
       {feedback && <div className="action-feedback" role="status" aria-live="polite">
         <span>{tr(feedback.message)}</span>
         {feedback.undo && <button type="button" onClick={undoStatus}>{tr("Deshacer")}</button>}

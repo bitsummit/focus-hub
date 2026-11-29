@@ -313,3 +313,12 @@ Estas pruebas usan datos ficticios y no inspeccionan la base del propietario.
 Una revisión favorable de código/tests no verifica por sí sola la configuración
 real de GitHub, el almacenamiento externo, el futuro proveedor ni ausencia de
 vulnerabilidades desconocidas.
+
+## Colaboración por invitación
+
+El propietario genera enlaces de siete días para un correo. La base almacena
+solo el hash. El fragmento del enlace evita enviarlo en la URL al servidor.
+El alta exige el desafío de acceso de un solo uso. Una cuenta existente acepta
+con su sesión, CSRF y el correo correspondiente. La aceptación y la revocación
+se serializan con las operaciones del proyecto mediante el bloqueo del espacio
+en PostgreSQL. Los permisos de Codespaces se administran por separado.

@@ -6,12 +6,14 @@ import { t as tr } from "../i18n";
 export function EntityForm({
   kind,
   data,
+  sharedProject = false,
   initial,
   onSave,
   onCancel,
 }: {
   kind: "project" | "goal" | "milestone";
   data: Snapshot;
+  sharedProject?: boolean;
   initial?: Record<string, any>;
   onSave: (body: any) => Promise<void>;
   onCancel: () => void;
@@ -88,7 +90,7 @@ export function EntityForm({
         />
       </label>
       <div className="form-grid">
-        {kind !== "goal" && (
+        {kind !== "goal" && !sharedProject && (
           <label>{tr("Objetivo estratégico")}<select value={goalId} onChange={(e) => setGoalId(e.target.value)}>
               <option value="">{tr("Sin objetivo asociado")}</option>
               {data.goals.map((g) => (
@@ -99,7 +101,7 @@ export function EntityForm({
             </select>
           </label>
         )}
-        {kind === "milestone" && (
+        {kind === "milestone" && !sharedProject && (
           <label>{tr("Proyecto")}<select
               value={projectId}
               onChange={(e) => setProjectId(e.target.value)}

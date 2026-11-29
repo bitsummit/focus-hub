@@ -8,7 +8,7 @@ en español e inglés, con temas claro y oscuro.
 
 Stack actual: React 19, TypeScript y Vite 7; Node.js 24, Express 5 y PostgreSQL
 persistente mediante un pool pequeño y configurable. Autenticación local con
-sesiones; sin registro público.
+sesiones y registro por invitación a proyectos compartidos.
 
 ## Probar la demo
 
@@ -55,18 +55,18 @@ Referencias visuales con datos ficticios: aplicación
 ## Desarrollo y límites
 
 Repositorio privado: [bitsummit/focus-hub](https://github.com/bitsummit/focus-hub).
-Se trabaja directamente en `dev/focus-hub-v1.1-ux-readiness`; `main` es la versión
+Se trabaja directamente en `dev-v1.2`; `main` es la versión
 estable y solo recibe integraciones aprobadas. No se crean ramas por tarea.
 
 Los entornos de desarrollo son Node.js 24 con PostgreSQL local Docker y Codespaces
 privado. La aplicación exige `DATABASE_URL` y migraciones aplicadas: no crea una
 base vacía de reemplazo si falla la conexión. Con una URL explícita, el arranque
 no migra ni siembra automáticamente. La configuración completa de Codespaces
-necesita validación en la cuenta real.
+se valida desde el Codespace que usa el secreto privado de desarrollo.
 
 Los volúmenes Docker locales no sustituyen backups externos; reconstruir o eliminar
-un Codespace puede perderlos. Git conserva código, no datos. Neon PostgreSQL es el
-destino gestionado previsto, sin aprovisionamiento ni despliegue de producción.
+un Codespace puede perderlos. Git conserva código, no datos. Neon PostgreSQL es el destino gestionado de desarrollo en Codespaces.
+El entorno de producción sigue pendiente.
 Tampoco hay Better Auth, sincronización offline, autenticación Google ni integración
 Notion. Las pruebas locales no certifican disponibilidad ni seguridad
 para datos reales: revisar [Seguridad](docs/SECURITY.md) y

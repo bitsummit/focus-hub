@@ -7,11 +7,12 @@ export interface MobileQuickCaptureProps {
   open: boolean;
   onClose: () => void;
   projects: Project[];
+  fixedProjectId?: string;
   onCapture: (input: CaptureInput) => Promise<boolean>;
 }
 
 /** A small, modal capture flow; tasks remain authoritative in the parent API state. */
-export function MobileQuickCapture({ open, onClose, projects, onCapture }: MobileQuickCaptureProps) {
+export function MobileQuickCapture({ open, onClose, projects, fixedProjectId, onCapture }: MobileQuickCaptureProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const pendingRef = useRef(false);
@@ -20,6 +21,7 @@ export function MobileQuickCapture({ open, onClose, projects, onCapture }: Mobil
   closeRef.current = onClose;
   const [title, setTitle] = useState("");
   const [projectId, setProjectId] = useState("");
+  const captureProjectId = fixedProjectId ?? projectId;
   // Empty means automatic normal priority, allowing ! / !! shorthand to work.
   const [priority, setPriority] = useState<Priority | "">("");
   const [pending, setPending] = useState(false);
@@ -64,7 +66,7 @@ export function MobileQuickCapture({ open, onClose, projects, onCapture }: Mobil
     event.preventDefault();
     if (pendingRef.current || !title.trim()) return;
     const closeAfterSave = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("data-close") === "true";
-    const values = { text: title.trim(), project_id: projectId || null, ...(priority ? { priority } : {}) };
+    const values = { text: title.trim(), project_id: captureProjectId || null, ...(priority ? { priority } : {}) };
     const signature = JSON.stringify(values);
     if (!requestRef.current || requestRef.current.signature !== signature) {
       requestRef.current = { signature, input: { ...values, request_id: crypto.randomUUID() } };
@@ -81,7 +83,7 @@ export function MobileQuickCapture({ open, onClose, projects, onCapture }: Mobil
       }
       requestRef.current = null;
       setTitle("");
-      setFeedback({ projectName: projects.find((project) => project.id === projectId)?.name ?? null });
+      setFeedback({ projectName: projects.find((project) => project.id === captureProjectId)?.name ?? null });
       if (closeAfterSave) closeRef.current();
     } catch {
       setError("No se pudo guardar. Comprueba la conexión y vuelve a intentarlo.");
@@ -130,9 +132,9 @@ export function MobileQuickCapture({ open, onClose, projects, onCapture }: Mobil
         </div>
         <div className="v11-capture-options">
           <label htmlFor="v11-capture-project">{t("Proyecto")}
-            <select id="v11-capture-project" value={projectId} disabled={pending} onChange={(event) => { changed(); setProjectId(event.target.value); }}>
-              <option value="">{t("Bandeja de entrada")}</option>
-              {projects.filter((project) => project.status !== "archived").map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+            <select id="v11-capture-project" value={captureProjectId} disabled={pending || !!fixedProjectId} onChange={(event) => { changed(); setProjectId(event.target.value); }}>
+              {!fixedProjectId && <option value="">{t("Bandeja de entrada")}</option>}
+              {projects.filter((project) => project.status !== "archived" || project.id === fixedProjectId).map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
             </select>
           </label>
           <label htmlFor="v11-capture-priority">{t("Prioridad")}

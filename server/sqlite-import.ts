@@ -42,6 +42,7 @@ export async function importSqliteDatabase(sourcePath:string,destination:Databas
   for(const table of RECOVERY_TABLES){
    const values=sqlite.prepare(`SELECT ${ordered.has(table)?'rowid AS storage_order, ':''}* FROM ${table} ORDER BY rowid`).all() as Record<string,unknown>[];
    if(table==='users'&&version===0)for(const value of values)value.language='es';
+   if(table==='workspaces')for(const value of values)value.is_personal=true;
    rows.set(table,values);counts[table]=values.length;
    checksums[table]=digest(JSON.stringify(values));
   }
