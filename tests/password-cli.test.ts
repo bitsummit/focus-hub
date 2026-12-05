@@ -7,11 +7,15 @@ import { once } from 'node:events';
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, existsSync, symlinkSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { randomBytes } from 'node:crypto';
-import { createOwner, verifyPassword } from '../server/auth.ts';
+import { randomBytes, scryptSync } from 'node:crypto';
+import { createOwner } from '../server/auth.ts';
 const cli = resolve('server/password.ts');
 const loader = import.meta.resolve('tsx');
 const email = 'rotation@example.test';
+function matchesPassword(password: string, stored: string) {
+    const [, , , , salt, hash] = stored.split(':');
+    return !!salt && scryptSync(password, salt, 64, {N:32768,r:8,p:3,maxmem:64*1024*1024}).toString('hex') === hash;
+}
 async function fixture(demo = false) {
     const directory = mkdtempSync(join(tmpdir(), 'focus-password-test-'));
     mkdirSync(join(directory, '.data'), { mode: 0o700 });
@@ -22,7 +26,7 @@ async function fixture(demo = false) {
     const user = (await createOwner(db, { email, password: oldPassword, display_name: 'Fictional fixture' }));
     const other = (await createOwner(db, { email: 'other@example.test', password: randomBytes(24).toString('hex') }));
     for (const [id, user_id] of [['first', user.id], ['second', other.id]])
-        (await db.run("INSERT INTO sessions(id_hash,user_id,csrf_token,expires_at,created_at) VALUES($1,$2,$3,$4,$5)", [id, user_id, 'fixture-token', '2099-01-01T00:00:00Z', '2026-01-01T00:00:00Z']));
+        (await db.run("INSERT INTO sessions(id,user_id,token,expires_at,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$5)", [id, user_id, id+'-fictional-token', '2099-01-01T00:00:00Z', '2026-01-01T00:00:00Z']));
     const access = join(directory, '.data/demo-access.json');
     if (demo)
         writeFileSync(access, JSON.stringify({ email, password: oldPassword, database, notice: 'fictional fixture', custom: { keep: true } }), { mode: 0o600 });
@@ -33,8 +37,8 @@ function run(f: Awaited<ReturnType<typeof fixture>>, input: string, _database?: 
     return spawnSync(process.execPath, ['--import', loader, cli, ...args], { cwd: directory, input, encoding: 'utf8', env: { ...process.env, DATABASE_URL: f.url, DATABASE_SCHEMA: f.schema, FOCUS_DEMO: String(f.demo) }, timeout: 15000 });
 }
 async function unchanged(f: Awaited<ReturnType<typeof fixture>>) {
-    const row = (await f.db.one("SELECT password_hash FROM users WHERE id=$1", [f.user.id]))!;
-    assert.ok(verifyPassword(f.oldPassword, String(row.password_hash)), 'The previous password must remain valid');
+    const row = (await f.db.one("SELECT password FROM auth_accounts WHERE user_id=$1 AND provider_id='credential'", [f.user.id]))!;
+    assert.ok(matchesPassword(f.oldPassword, String(row.password)), 'The previous password must remain valid');
     assert.equal((await f.db.one("SELECT COUNT(*)::integer AS n FROM sessions", []))!.n, 2);
 }
 test('password CLI rotates an existing account and revokes only its sessions without printing credentials', async () => {
@@ -45,12 +49,12 @@ test('password CLI rotates an existing account and revokes only its sessions wit
         assert.equal(result.status, 0, result.stderr);
         assert.ok(!`${result.stdout}${result.stderr}`.includes(password), 'Never print the new password');
         assert.ok(!`${result.stdout}${result.stderr}`.includes(f.oldPassword), 'Never print the previous password');
-        const user = (await f.db.one("SELECT * FROM users WHERE id=$1", [f.user.id]))!;
-        assert.ok(verifyPassword(password, String(user.password_hash)));
-        assert.ok(!verifyPassword(f.oldPassword, String(user.password_hash)));
+        const user = (await f.db.one("SELECT u.*,a.password FROM users u JOIN auth_accounts a ON a.user_id=u.id WHERE u.id=$1", [f.user.id]))!;
+        assert.ok(matchesPassword(password, String(user.password)));
+        assert.ok(!matchesPassword(f.oldPassword, String(user.password)));
         assert.equal(user.display_name, 'Fictional fixture');
         assert.deepEqual((await f.db.one("SELECT * FROM workspaces WHERE owner_user_id=$1", [f.user.id])), workspace);
-        assert.deepEqual((await f.db.all("SELECT id_hash FROM sessions", [])).map(x => x.id_hash), ['second']);
+        assert.deepEqual((await f.db.all("SELECT id FROM sessions", [])).map(x => x.id), ['second']);
         assert.equal(existsSync(f.access), false);
     }
     finally {
@@ -68,7 +72,7 @@ test('demo rotation atomically updates its access file, preserves fields, and ke
         assert.equal(access.notice, 'fictional fixture');
         assert.equal(statSync(f.access).mode & 0o777, 0o600);
         assert.ok(!`${result.stdout}${result.stderr}`.includes(password));
-        assert.ok(verifyPassword(password, String((await f.db.one("SELECT password_hash FROM users WHERE id=$1", [f.user.id]))!.password_hash)));
+        assert.ok(matchesPassword(password, String((await f.db.one("SELECT password FROM auth_accounts WHERE user_id=$1 AND provider_id='credential'", [f.user.id]))!.password)));
         assert.deepEqual(readdirSync(join(f.directory, '.data')).filter(x => x.startsWith('.password-')), []);
     }
     finally {
@@ -161,7 +165,10 @@ test('concurrent metadata replacement rejects without changing password or sessi
         const finished = once(child, 'exit');
         child.stdin!.end(`${email}\nvalid-password-value\n`);
         let ready = false;
-        for (let i = 0; i < 100; i++) {
+        // Give the child time to load dependencies on a busy runner. The row
+        // is still locked until both files appear, so the race stays deterministic.
+        const deadline = Date.now() + 8000;
+        while (Date.now() < deadline) {
             if (readdirSync(join(f.directory, '.data')).filter(x => x.startsWith('.password-')).length === 2) {
                 ready = true;
                 break;
@@ -202,17 +209,17 @@ test('PostgreSQL demo seed uses only an explicit empty target and never resets a
         assert.equal(statSync(accessPath).mode & 0o777, 0o600);
         assert.ok(!original.includes(f.url));
         assert.ok(!seeded.stdout.includes(access.password));
-        const users = await f.db.all('SELECT id,password_hash FROM users'), tasks = await f.db.all('SELECT id,title FROM tasks ORDER BY id');
+        const users = await f.db.all('SELECT user_id,password FROM auth_accounts ORDER BY user_id'), tasks = await f.db.all('SELECT id,title FROM tasks ORDER BY id');
         assert.equal(users.length, 1);
         assert.ok(tasks.length > 0);
         assert.notEqual(invoke().status, 0);
         assert.equal(readFileSync(accessPath, 'utf8'), original);
-        assert.deepEqual(await f.db.all('SELECT id,password_hash FROM users'), users);
+        assert.deepEqual(await f.db.all('SELECT user_id,password FROM auth_accounts ORDER BY user_id'), users);
         assert.deepEqual(await f.db.all('SELECT id,title FROM tasks ORDER BY id'), tasks);
         rmSync(accessPath);
         assert.notEqual(invoke().status, 0);
         assert.equal(existsSync(accessPath), false);
-        assert.deepEqual(await f.db.all('SELECT id,password_hash FROM users'), users);
+        assert.deepEqual(await f.db.all('SELECT user_id,password FROM auth_accounts ORDER BY user_id'), users);
         assert.deepEqual(await f.db.all('SELECT id,title FROM tasks ORDER BY id'), tasks);
     }
     finally {

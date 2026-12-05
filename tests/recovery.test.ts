@@ -10,7 +10,6 @@ import {fileURLToPath} from 'node:url';
 const cli=fileURLToPath(new URL('../scripts/database.ts',import.meta.url));
 const loader=fileURLToPath(new URL('../node_modules/tsx/dist/loader.mjs',import.meta.url));
 import {openDatabase} from '../server/legacy-sqlite.ts';
-import {verifyPassword} from '../server/auth.ts';
 
 import {backupDatabase,verifyDatabase,restoreDatabase,RECOVERY_TABLES} from '../server/recovery.ts';
 function hashPassword(password:string){const salt=randomBytes(16).toString('hex');return `scrypt-v2:32768:8:3:${salt}:${scryptSync(password,salt,64,{N:32768,r:8,p:3,maxmem:64*1024*1024}).toString('hex')}`;}
@@ -41,7 +40,7 @@ test('recovery: committed WAL snapshot, full canonical graph and unchanged sourc
   assert.equal(report.counts.tasks,2);assert.equal(report.counts.sessions,1);assert.equal(statSync(target).mode&0o777,0o600);
   const restored=join(f.dir,'restored.sqlite'),result=await restoreDatabase(target,restored);assert.equal(result.sessionsRevoked,1);assert.equal(result.counts.sessions,0);
   const db=new DatabaseSync(restored);try{
-   const user=db.prepare('SELECT * FROM users').get()!;assert.ok(verifyPassword('Fictional-backup-password-42',String(user.password_hash)));
+   const user=db.prepare('SELECT * FROM users').get()!;const [format, , , , salt, digest]=String(user.password_hash).split(':');assert.equal(format,'scrypt-v2');assert.equal(scryptSync('Fictional-backup-password-42',salt,64,{N:32768,r:8,p:3,maxmem:64*1024*1024}).toString('hex'),digest);
    const recovered=f.snapshot(db);assert.deepEqual(recovered,snapshot);
    assert.equal(db.prepare('SELECT COUNT(*) n FROM idempotency_keys').get()!.n,2);
   }finally{db.close();}

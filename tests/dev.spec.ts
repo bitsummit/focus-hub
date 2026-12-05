@@ -105,7 +105,7 @@ for(const proxyMode of [false,true]){
     });
     proxy.listen(proxyPort,'127.0.0.1');await once(proxy,'listening');
    }
-   const env:NodeJS.ProcessEnv={...process.env,DATABASE_URL:fixture.url,DATABASE_SCHEMA:fixture.schema,PORT:String(backendPort),CODESPACES:String(proxyMode),COOKIE_SECURE:String(proxyMode)};
+   const env:NodeJS.ProcessEnv={...process.env,DATABASE_URL:fixture.url,DATABASE_SCHEMA:fixture.schema,PORT:String(backendPort),CODESPACES:String(proxyMode),COOKIE_SECURE:String(proxyMode),BETTER_AUTH_SECRET:'focus-fictional-test-auth-secret-2026'};
    delete env.FOCUS_DB;
    if(proxyMode){env.FOCUS_DEV='true';env.FOCUS_PUBLIC_ORIGIN=origin;}
    else{delete env.FOCUS_DEV;delete env.FOCUS_PUBLIC_ORIGIN;}

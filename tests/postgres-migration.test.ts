@@ -47,7 +47,7 @@ test('PostgreSQL transfer: bad schema and invalid cross-reference fail without p
 });
 test('PostgreSQL recovery: complete private snapshot restores atomically, revokes sessions and refuses overwrite',async()=>{
  const source=sqliteFixture(),original=await createTestDatabase(),restored=await createTestDatabase();try{
- await importSqliteDatabase(source.source,original.db);await original.db.query("INSERT INTO sessions VALUES('hash','u','csrf','2030','2026')");
+ await importSqliteDatabase(source.source,original.db);await original.db.query("INSERT INTO sessions(id,token,user_id,expires_at,created_at,updated_at) VALUES('fixture-session','fictional-session-token','u','2030-01-01','2026-01-01','2026-01-01')");
  const path=join(source.dir,'backup.json'),report=await backupPostgres(original.db,path);assert.equal(report.counts.sessions,1);assert.equal(statSync(path).mode&0o777,0o600);assert.deepEqual(verifyPostgresBackup(path),report);assert.ok(!JSON.stringify(report).includes('unchanged-test-hash'));
  await assert.rejects(backupPostgres(original.db,path),/already exists/);const linked=join(source.dir,'symlink.json');symlinkSync(path,linked);assert.throws(()=>verifyPostgresBackup(linked),/symbolic/);
  const outcome=await restorePostgres(restored.db,path);assert.equal(outcome.sessionsRevoked,1);assert.equal(outcome.counts.sessions,0);

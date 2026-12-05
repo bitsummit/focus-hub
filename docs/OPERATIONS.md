@@ -183,6 +183,29 @@ reiniciar. La migración 003 es aditiva para los datos de los espacios personale
 El puerto puede mantenerse privado para verificar con dos sesiones de Focus.
 La invitación de la app no concede acceso al puerto de Codespaces.
 
+## Actualizar a Better Auth
+
+Antes de actualizar Neon, verifica una copia PostgreSQL hecha con la versión que
+corresponde a su esquema. Conserva esa versión para restaurar el backup anterior
+a la migración si hiciera falta. La migración 004 conserva usuarios, contraseñas y
+membresías. Todas las personas tendrán que iniciar sesión de nuevo.
+
+En Codespaces configura `BETTER_AUTH_SECRET` como secreto del repositorio con al
+menos 32 caracteres aleatorios. Por ejemplo, genera uno con `openssl rand -hex 32`.
+Reabre el Codespace para cargarlo. En desarrollo local permite conservar la sesión
+entre reinicios. Tras instalar las dependencias, detén Focus. y
+ejecuta `npm run db:migrate` con la conexión del rol que posee las tablas de Neon.
+Conecta al mismo esquema y da al rol de ejecución los permisos sobre las tablas nuevas.
+Para los nombres de roles de `focus-db-dev` y el esquema `public`:
+
+```sql
+GRANT SELECT, INSERT, UPDATE ON public.auth_accounts TO focus_dev_runtime;
+GRANT SELECT ON public.auth_verifications TO focus_dev_runtime;
+```
+
+La tabla de sesiones conserva sus permisos previos. Reinicia con la conexión del
+rol de ejecución y comprueba acceso con una cuenta existente y aceptación de una invitación.
+
 ## Validación real de Neon `focus-db-dev`
 
 La compatibilidad PostgreSQL local no valida Neon. Sin URL privada disponible y
@@ -309,8 +332,8 @@ FOCUS_DEV=false bash .devcontainer/start.sh
 
 Con un destino importado/personal explícito se puede iniciar `npm start` después de
 compilar, o usar `node scripts/dev-postgres.mjs run npm start` para seleccionar la base
-local conscientemente. Se conservan el contrato HTTP y el login local; Better Auth queda
-fuera de esta fase.
+local conscientemente. El contrato HTTP de Focus. se conserva con Better Auth como
+único emisor y verificador de sesiones.
 
 Pruebas con fixtures ficticios:
 
@@ -524,7 +547,7 @@ Neon PostgreSQL es el proveedor gestionado de desarrollo. El Codespace recibe
 su conexión mediante `DATABASE_URL`. Un futuro entorno estable necesita Node privado compilado, HTTPS,
 PostgreSQL duradero separado de DEV/tests, secretos externos, roles de mínimo privilegio,
 backups/PITR acordados y recuperaciones ensayadas. Revisar costes y límites antes de
-aprovisionar; no prometer gratuidad permanente. No hay Cloud Run, Better Auth ni despliegue
+aprovisionar; no prometer gratuidad permanente. No hay Cloud Run ni despliegue
 de producción en esta fase. No publicar ni contratar sin autorización.
 
 Referencias: [puertos Codespaces](https://docs.github.com/en/codespaces/developing-in-a-codespace/forwarding-ports-in-your-codespace),

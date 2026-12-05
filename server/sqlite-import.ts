@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {lstatSync,readFileSync,realpathSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {credentialEmail} from './auth.ts';
 import {RECOVERY_TABLES} from './data-tables.ts';
 import {transaction,type Database} from './db.ts';
 import {assertEmptyPostgres,resequencePostgres} from './postgres-recovery.ts';
@@ -41,7 +42,12 @@ export async function importSqliteDatabase(sourcePath:string,destination:Databas
   const rows=new Map<string,Record<string,unknown>[]>(),counts:Record<string,number>={},checksums:Record<string,string>={};
   for(const table of RECOVERY_TABLES){
    const values=sqlite.prepare(`SELECT ${ordered.has(table)?'rowid AS storage_order, ':''}* FROM ${table} ORDER BY rowid`).all() as Record<string,unknown>[];
-   if(table==='users'&&version===0)for(const value of values)value.language='es';
+   if(table==='users')for(const value of values){
+    if(version===0)value.language='es';
+    const email=credentialEmail(value.email);
+    if(!email)throw Error('SQLite contains an email incompatible with Better Auth; nothing was written.');
+    value.email=email;
+   }
    if(table==='workspaces')for(const value of values)value.is_personal=true;
    rows.set(table,values);counts[table]=values.length;
    checksums[table]=digest(JSON.stringify(values));
@@ -52,12 +58,21 @@ export async function importSqliteDatabase(sourcePath:string,destination:Databas
    for(const table of RECOVERY_TABLES){
     // Sessions are deliberately revoked. Password hashes and memberships are copied verbatim.
     if(table==='sessions')continue;
-    for(const row of rows.get(table)!){const columns=Object.keys(row);await destination.query(`INSERT INTO ${table} (${columns.join(',')}) VALUES (${columns.map((_,i)=>`$${i+1}`).join(',')})`,Object.values(row));}
+    for(const row of rows.get(table)!){
+     const {password_hash,...profile}=row;
+     const record=table==='users'?profile:row;
+     const columns=Object.keys(record);
+     await destination.query(`INSERT INTO ${table} (${columns.join(',')}) VALUES (${columns.map((_,i)=>`$${i+1}`).join(',')})`,Object.values(record));
+     if(table==='users')
+      await destination.run("INSERT INTO auth_accounts(id,account_id,provider_id,user_id,password,created_at,updated_at) VALUES($1,$1,'credential',$1,$2,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",[row.id,password_hash]);
+    }
 
    }
    await destination.query('SET CONSTRAINTS ALL IMMEDIATE');await resequencePostgres(destination);
    for(const table of RECOVERY_TABLES){if(table==='sessions')continue;const row=await destination.one(`SELECT count(*)::integer AS n FROM ${table}`);if(Number(row?.n)!==counts[table])throw Error('PostgreSQL row count verification failed.');
-    const actual=await destination.all(`SELECT * FROM ${table} ORDER BY ${ordered.has(table)?'storage_order':table==='workspace_members'?'workspace_id,user_id':table==='idempotency_keys'?'workspace_id,request_id':'id'}`);
+    const actual=table==='users'
+     ? await destination.all("SELECT u.id,u.email,u.display_name,u.timezone,u.theme,u.preferred_task_view,u.week_start_day,u.created_at,u.language,a.password AS password_hash FROM users u JOIN auth_accounts a ON a.user_id=u.id AND a.provider_id='credential'")
+     : await destination.all(`SELECT * FROM ${table} ORDER BY ${ordered.has(table)?'storage_order':table==='workspace_members'?'workspace_id,user_id':table==='idempotency_keys'?'workspace_id,request_id':'id'}`);
     // Compare canonical cells independent of driver/object property ordering.
     const canonical=(values:Record<string,unknown>[])=>JSON.stringify(values.map(value=>Object.fromEntries(Object.entries(value).map(([key,cell])=>[key,key==='storage_order'?String(cell):cell] as [string,unknown]).sort(([a],[b])=>a.localeCompare(b)))).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))));
     if(canonical(actual)!==canonical(rows.get(table)!))throw Error('PostgreSQL cell fidelity verification failed.');

@@ -26,7 +26,10 @@ Express → autenticación / CSRF / autorización → Domain → PostgreSQL (poo
 
 El frontend y los contratos HTTP conservan su estructura. `Domain` recibe un
 contexto autorizado y la conexión; no conoce contraseñas ni el proveedor de login.
-Better Auth y Cloud Run son fases posteriores, sin integración ni despliegue actual.
+Better Auth resuelve contraseñas y sesiones; Express conserva los controles de
+origen, desafío de acceso y autorización por proyecto. El registro y la provisión
+de credenciales se hacen en la transacción de invitación. La API nativa de Better
+Auth solo se llama desde el servidor. Cloud Run sigue fuera del alcance.
 No hay una capa de emulación SQL ni un backend intercambiable para D1.
 
 ## Módulos y responsabilidades

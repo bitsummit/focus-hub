@@ -7,8 +7,8 @@ mantiene la misma identidad en tabla, Kanban, diario, foco e histórico. Interfa
 en español e inglés, con temas claro y oscuro.
 
 Stack actual: React 19, TypeScript y Vite 7; Node.js 24, Express 5 y PostgreSQL
-persistente mediante un pool pequeño y configurable. Autenticación local con
-sesiones y registro por invitación a proyectos compartidos.
+persistente mediante un pool pequeño y configurable. Autenticación por correo y contraseña con Better Auth y registro por invitación
+a proyectos compartidos.
 
 ## Probar la demo
 
@@ -67,7 +67,7 @@ se valida desde el Codespace que usa el secreto privado de desarrollo.
 Los volúmenes Docker locales no sustituyen backups externos; reconstruir o eliminar
 un Codespace puede perderlos. Git conserva código, no datos. Neon PostgreSQL es el destino gestionado de desarrollo en Codespaces.
 El entorno de producción sigue pendiente.
-Tampoco hay Better Auth, sincronización offline, autenticación Google ni integración
+Tampoco hay sincronización offline, autenticación Google ni integración
 Notion. Las pruebas locales no certifican disponibilidad ni seguridad
 para datos reales: revisar [Seguridad](docs/SECURITY.md) y
 [Operaciones](docs/OPERATIONS.md) antes del uso cotidiano.

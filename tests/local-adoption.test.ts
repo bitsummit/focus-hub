@@ -83,7 +83,7 @@ test('adopted local database survives real managed setup/start/repeated start an
  const reserve=createServer().listen(0,'127.0.0.1');await once(reserve,'listening');const address=reserve.address();assert.ok(address&&typeof address!=='string');const port=address.port;await new Promise<void>(done=>reserve.close(()=>done()));
  let created=false,db:Awaited<ReturnType<typeof openDatabase>>|undefined;
  const target=new URL(local.demoDatabaseUrl);target.pathname='/'+name;
- const env:NodeJS.ProcessEnv={...process.env,FOCUS_TEST_LOCAL_URL:target.toString(),NODE_ENV:'development',FOCUS_DEV:'false',PORT:String(port),CODESPACES:'false',COOKIE_SECURE:'false'};delete env.DATABASE_URL;delete env.DATABASE_SCHEMA;delete env.FOCUS_DB;delete env.FOCUS_PUBLIC_ORIGIN;delete env.FOCUS_DEMO;
+ const env:NodeJS.ProcessEnv={...process.env,FOCUS_TEST_LOCAL_URL:target.toString(),NODE_ENV:'development',FOCUS_DEV:'false',PORT:String(port),CODESPACES:'false',COOKIE_SECURE:'false',BETTER_AUTH_SECRET:'focus-fictional-test-auth-secret-2026'};delete env.DATABASE_URL;delete env.DATABASE_SCHEMA;delete env.FOCUS_DB;delete env.FOCUS_PUBLIC_ORIGIN;delete env.FOCUS_DEMO;
  function command(script:string,args:string[]){const result=spawnSync(process.execPath,['--import',loader,join(dir,script),...args],{cwd:dir,env,encoding:'utf8',timeout:30000});const log=join(dir,'.data','codespaces-server.log');assert.equal(result.status,0,`Own fixture command failed: ${script} ${args.join(' ')}: ${result.stderr} ${result.stdout} ${existsSync(log)?readFileSync(log,'utf8'):''}`);return result.stdout;}
  try{
   await admin.connect();assert.match(name,/^focus_adopt_[a-f0-9]{32}$/);

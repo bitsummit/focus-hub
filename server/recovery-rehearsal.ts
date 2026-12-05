@@ -3,8 +3,7 @@ import {lstatSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} fr
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {openDatabase,schemaName,type Database} from './db.ts';
-import {RECOVERY_TABLES} from './data-tables.ts';
-import {restorePostgres,verifyPostgresBackup} from './postgres-recovery.ts';
+import {postgresRecoveryTables,restorePostgres,verifyPostgresBackup} from './postgres-recovery.ts';
 
 export interface RecoveryRehearsalReport {
  format:'focus-postgresql-rehearsal';version:1;integrity:'ok';databaseIdentity:string;
@@ -27,7 +26,7 @@ export async function rehearsePostgresRecovery(databaseUrl:string,sourceSchema:s
   // backup between verification, restore and cell comparison.
   writeFileSync(snapshot,readFileSync(sourceFile),{mode:0o600,flag:'wx'});
   const verified=verifyPostgresBackup(snapshot);
-  const backup=JSON.parse(readFileSync(snapshot,'utf8')) as {tables:Record<string,Record<string,unknown>[]>};
+  const backup=JSON.parse(readFileSync(snapshot,'utf8')) as {migrations:Record<string,unknown>[];tables:Record<string,Record<string,unknown>[]>};
   source=await openDatabase(databaseUrl,{schema:selectedSchema,max:1});
   if(rehearsalSchema===source.schema||!/^focus_recovery_[a-f0-9]{32}$/.test(rehearsalSchema))throw Error('Unsafe recovery schema.');
   // The identifier is generated internally, never accepted from backup or CLI.
@@ -35,9 +34,9 @@ export async function rehearsePostgresRecovery(databaseUrl:string,sourceSchema:s
   await source.query(`CREATE SCHEMA "${rehearsalSchema}"`);created=true;
   target=await openDatabase(databaseUrl,{schema:rehearsalSchema,migrate:true,max:1});
   const restored=await restorePostgres(target,snapshot);
-  for(const table of RECOVERY_TABLES){
+  for(const table of postgresRecoveryTables(backup.migrations)){
    const actual=await target.all(`SELECT * FROM ${table}`);
-   const expected=table==='sessions'?[]:backup.tables[table];
+   const expected=(table==='sessions'||table==='auth_verifications')?[]:backup.tables[table];
    if(canonical(actual)!==canonical(expected))throw Error(`Recovery rehearsal cell verification failed for ${table}.`);
   }
   result={format:'focus-postgresql-rehearsal',version:1,integrity:'ok',databaseIdentity:source.identity,

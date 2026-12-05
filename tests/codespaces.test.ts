@@ -14,7 +14,8 @@ const credentials = { email: 'codespaces-qa@example.test', password: 'Fictional-
 /** Exercises real HTTP requests with a proxy's external Origin and internal Host.
  * This verifies the application contract, not GitHub provisioning or forwarding. */
 async function fixture(configuredOrigin?: string, rewrite = false) {
-    const previous = { origin: process.env.FOCUS_PUBLIC_ORIGIN, secure: process.env.COOKIE_SECURE, codespaces: process.env.CODESPACES, port: process.env.PORT };
+    const previous = { origin: process.env.FOCUS_PUBLIC_ORIGIN, secure: process.env.COOKIE_SECURE, codespaces: process.env.CODESPACES, port: process.env.PORT, secret: process.env.BETTER_AUTH_SECRET };
+    process.env.BETTER_AUTH_SECRET = 'focus-fictional-test-auth-secret-2026';
     if (rewrite)
         process.env.CODESPACES = 'true';
     else
@@ -68,7 +69,7 @@ async function fixture(configuredOrigin?: string, rewrite = false) {
         await new Promise<void>((resolve, reject) => server.close(e => e ? reject(e) : resolve()));
         await fixtureDB.close();
         rmSync(dir, { recursive: true, force: true });
-        for (const [key, value] of [['FOCUS_PUBLIC_ORIGIN', previous.origin], ['COOKIE_SECURE', previous.secure], ['CODESPACES', previous.codespaces], ['PORT', previous.port]] as const) {
+        for (const [key, value] of [['FOCUS_PUBLIC_ORIGIN', previous.origin], ['COOKIE_SECURE', previous.secure], ['CODESPACES', previous.codespaces], ['PORT', previous.port], ['BETTER_AUTH_SECRET', previous.secret]] as const) {
             if (value === undefined)
                 delete process.env[key];
             else
@@ -268,7 +269,7 @@ test('HTTPS localhost logout after HTTP-rewritten login revokes the session with
         // Exact production observation: only the rewritten Origin switches to HTTPS.
         const logout = await f.request('DELETE', '/api/session', undefined, { ...authorized, Origin: `https://${f.rewriteHost}` });
         assert.equal(logout.status, 200, logout.text);
-        assert.match(logout.headers['set-cookie']?.[0] || '', /^__Host-focus_session=/);
+        assert.match(logout.headers['set-cookie']?.[0] || '', /^__Host-focus_auth=/);
         assert.equal((await f.request('GET', '/api/state', undefined, { Cookie })).status, 401);
         const again = await f.request('POST', '/api/session', credentials, { ...proxy, Origin: `http://${f.rewriteHost}`, ...await f.challenge(proxy) });
         assert.equal(again.status, 200, again.text);

@@ -13,11 +13,11 @@ import {createApp} from '../server/app.ts';
 test.use({ignoreHTTPSErrors:true});
 for(const rewrittenScheme of ['http','https']as const){
 test(`real HTTPS browser supports ${rewrittenScheme} localhost Origin rewrite, sign-out and rejection of cross-site login`,async({page})=>{
- const previous=Object.fromEntries(['CODESPACES','PORT','FOCUS_PUBLIC_ORIGIN','COOKIE_SECURE'].map(k=>[k,process.env[k]]));
+ const previous=Object.fromEntries(['CODESPACES','PORT','FOCUS_PUBLIC_ORIGIN','COOKIE_SECURE','BETTER_AUTH_SECRET'].map(k=>[k,process.env[k]]));
  const dir=mkdtempSync(join(tmpdir(),'focus-proxy-browser-'));
  const key=join(dir,'key.pem'),cert=join(dir,'cert.pem');
  execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,'-days','1','-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost,IP:127.0.0.1'],{stdio:'ignore'});
- process.env.CODESPACES='true';process.env.COOKIE_SECURE='true';process.env.FOCUS_PUBLIC_ORIGIN='https://127.0.0.1';
+ process.env.BETTER_AUTH_SECRET='focus-fictional-test-auth-secret-2026';process.env.CODESPACES='true';process.env.COOKIE_SECURE='true';process.env.FOCUS_PUBLIC_ORIGIN='https://127.0.0.1';
  const fixture=await createTestDatabase(),db=fixture.db;
  const credentials={email:'proxy-browser@example.test',password:'Fictional-Proxy-Browser-2026!'};await createOwner(db,credentials);
  const backend=createApp(db).listen(0,'127.0.0.1');await once(backend,'listening');
@@ -36,7 +36,7 @@ test(`real HTTPS browser supports ${rewrittenScheme} localhost Origin rewrite, s
   const capture=page.getByRole('textbox',{name:/captura rápida/i});await capture.fill('Captura browser proxy segura');await capture.press('Enter');await expect(capture).toHaveValue('');
   await page.goto(origin);await expect(page.getByRole('table')).toBeVisible();
   await page.goto(origin+'/tasks');await expect(page.getByRole('button',{name:'Captura browser proxy segura',exact:true})).toBeVisible();await page.reload();await expect(page.getByRole('button',{name:'Captura browser proxy segura',exact:true})).toBeVisible();
-  const cookie=(await page.context().cookies(origin)).find(c=>c.name==='focus_session'||c.name==='__Host-focus_session');expect(cookie?.secure).toBeTruthy();expect(cookie?.httpOnly).toBeTruthy();expect(cookie?.sameSite).toBe('Strict');
+  const cookie=(await page.context().cookies(origin)).find(c=>c.name==='focus_auth'||c.name==='__Host-focus_auth');expect(cookie?.secure).toBeTruthy();expect(cookie?.httpOnly).toBeTruthy();expect(cookie?.sameSite).toBe('Strict');
   await page.goto(`http://127.0.0.1:${attackerAddress.port}`);const attacked=page.waitForResponse(r=>r.url()===origin+'/api/session'&&r.request().method()==='POST');await page.locator('form').evaluate((form:HTMLFormElement)=>form.submit());expect((await attacked).status()).toBe(403);
   await page.goto(origin);await expect(page.getByRole('textbox',{name:/captura rápida/i})).toBeVisible();
   // Exercise the actual sign-out control through the same observed Codespaces Origin/Host rewrite.
@@ -47,7 +47,7 @@ test(`real HTTPS browser supports ${rewrittenScheme} localhost Origin rewrite, s
   const logout=await signedOut;expect(logout.request().headers()['x-csrf-token']).toBeTruthy();expect(logout.status()).toBe(200);expect(await logout.json()).toEqual({ok:true});
   await expect(page.getByRole('heading',{name:'Bienvenido de nuevo',exact:true})).toBeVisible();
   expect((await page.request.get(origin+'/api/session')).status()).toBe(401);
-  expect((await page.context().cookies(origin)).some(cookie=>cookie.name==='focus_session'||cookie.name==='__Host-focus_session')).toBeFalsy();
+  expect((await page.context().cookies(origin)).some(cookie=>cookie.name==='focus_auth'||cookie.name==='__Host-focus_auth')).toBeFalsy();
   await page.reload();await expect(page.getByRole('heading',{name:'Bienvenido de nuevo',exact:true})).toBeVisible();
   expect((await page.request.get(origin+'/api/session')).status()).toBe(401);
   await page.getByLabel(/correo/i).fill(credentials.email);await page.getByLabel(/contraseña/i).fill(credentials.password);

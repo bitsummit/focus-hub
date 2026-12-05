@@ -192,3 +192,29 @@ test('redemption is email-bound and rejects expired or revoked invitations', asy
   await f.close();
  }
 });
+
+test('invitation redemption rolls back account and membership when Better Auth cannot issue a session', async () => {
+ const f=await fixture();
+ try {
+  const owner=await f.login(ownerEmail);
+  const shared=await owner.json<SharedProject>('POST','/shared-projects',{name:'Proyecto de prueba transaccional'});
+  const scope=owner.scope(shared.workspace_id);
+  const {token}=await scope.json<{token:string}>('POST','/invitations',{email:guestEmail});
+
+  await f.db.exec(`CREATE FUNCTION reject_test_session() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'fictional session insert failure'; END $$;
+    CREATE TRIGGER reject_test_session BEFORE INSERT ON sessions
+    FOR EACH ROW EXECUTE FUNCTION reject_test_session();`);
+  const failed=await f.redeem({...signup,token});
+  assert.equal(failed.status,500);
+  assert.equal(failed.headers.get('set-cookie'),null);
+  assert.equal(await f.db.one('SELECT id FROM users WHERE email=$1',[guestEmail]),undefined);
+  assert.equal((await scope.json<Invitations>('GET','/invitations')).invitations.length,1);
+  assert.equal((await scope.json<Invitations>('GET','/invitations')).members.length,1);
+
+  await f.db.exec('DROP TRIGGER reject_test_session ON sessions');
+  assert.equal((await f.redeem({...signup,token})).status,200);
+ } finally {
+  await f.close();
+ }
+});

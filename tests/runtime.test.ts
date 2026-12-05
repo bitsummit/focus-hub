@@ -38,7 +38,7 @@ test('direct server startup in Codespaces accepts HTTPS login without the shell 
     const fixtureDB = await createTestDatabase();
     const db = fixtureDB.db;
     (await createOwner(db, credentials));
-    const child = spawn(process.execPath, ['--import', 'tsx', resolve('server/index.ts')], { env: { ...process.env, PORT: String(port), DATABASE_URL: fixtureDB.url, DATABASE_SCHEMA: fixtureDB.schema, CODESPACES: 'true', CODESPACE_NAME: 'fictional-focus', GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN: 'app.github.dev', FOCUS_PUBLIC_ORIGIN: undefined, COOKIE_SECURE: undefined }, stdio: 'ignore' });
+    const child = spawn(process.execPath, ['--import', 'tsx', resolve('server/index.ts')], { env: { ...process.env, PORT: String(port), DATABASE_URL: fixtureDB.url, DATABASE_SCHEMA: fixtureDB.schema, CODESPACES: 'true', CODESPACE_NAME: 'fictional-focus', GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN: 'app.github.dev', BETTER_AUTH_SECRET:'focus-fictional-test-auth-secret-2026', FOCUS_PUBLIC_ORIGIN: undefined, COOKIE_SECURE: undefined }, stdio: 'ignore' });
     try {
         const base = `http://127.0.0.1:${port}`, origin = `https://fictional-focus-${port}.app.github.dev`;
         let response: Response | undefined;

@@ -25,12 +25,12 @@ exposición; no convierten desarrollo en un servidor de producción.
 |---|---|
 | Alta y administración | Sin registro público ni recuperación por correo. Creación inicial/rotación local por CLI; correo normalizado, contraseña nueva de 12–256 caracteres. No se envían correos. |
 | Contraseñas | Nuevos hashes versionados scrypt N=32768, r=8, p=3, sal aleatoria y comparación de tiempo constante. Derivación online asíncrona, máximo dos verificaciones concurrentes; saturación devuelve 503 y `Retry-After`. El hash no se exporta al snapshot web. |
-| Sesión | Token aleatorio de 256 bits, almacenado como SHA-256 en PostgreSQL. Cookie HttpOnly/SameSite Strict, Path=/; en HTTPS `__Host-focus_session`, Secure y sin Domain. Rechazo de cookies duplicadas y limpieza de la cookie antigua. Caducidad fija de siete días, sin renovación deslizante. Logout revoca la sesión; contraseña nueva revoca todas las de la cuenta. |
-| Carrera login/rotación | Antes de emitir sesión se comprueba transaccionalmente que sigue vigente el hash verificado; un login pendiente no restaura sesiones de una contraseña revocada. |
+| Sesión | Better Auth firma la cookie HttpOnly/SameSite Strict, Path=/; en HTTPS `__Host-focus_auth`, Secure y sin Domain. La base guarda la sesión de Better Auth y se descarta cualquier cookie antigua o duplicada. Caducidad fija de siete días. Logout revoca la sesión y la rotación revoca todas las de la cuenta. Las copias omiten el valor del token. |
+| Carrera login/rotación | El login de Better Auth y la rotación adquieren el mismo bloqueo de usuario y usan la misma conexión transaccional. |
 | Login CSRF | `GET /api/session/challenge` emite desafío de un uso, diez minutos, cookie HttpOnly/SameSite Strict y token para `X-Login-CSRF`. Cookie prefijada `__Host-` y Secure en HTTPS; login solo JSON, con desafío válido y respuesta sin caché. |
 | CSRF autenticado | Escrituras, incluido logout, requieren cookie de sesión válida y `X-CSRF-Token` emitido por el servidor. Validación adicional de origen/Host; no se sustituye CSRF por metadatos del navegador. |
 | Presupuestos de acceso | Diez intentos por cuenta normalizada/15 min y cien por origen de red/minuto, incluidos accesos correctos. Mapas acotados a mil entradas, expiración, rechazo al llenarse y `Retry-After`. No se confía en IP reenviada por el cliente. |
-| Autorización | El servidor deriva usuario/espacio de la sesión y membresía owner; consultas y relaciones se limitan al espacio. IDs enviados por el cliente no conceden acceso. El modelo actual no ofrece colaboración ni administración multiusuario. |
+| Autorización | El servidor deriva usuario/espacio de la sesión y membresía owner; consultas y relaciones se limitan al espacio. IDs enviados por el cliente no conceden acceso. Los espacios compartidos exigen membresía y solo su propietario gestiona accesos. |
 | Validación y persistencia | Validación explícita de tipos, longitudes, enums y campos permitidos, consultas preparadas, claves foráneas y transacciones. Tareas y eventos se guardan atómicamente. Captura y diario disponen de idempotencia; el diario además controla revisión y rechaza conflictos 409. |
 | Salidas | React representa texto de usuario sin interpretar HTML almacenado. CSV neutraliza fórmulas. JSON inválido no devuelve fragmentos del cuerpo; los fallos internos no imprimen objetos con datos ni detalles al cliente. Cuerpo API máximo 512 KB. |
 | Archivos | `.data`, bases/sidecars, credenciales, claves, dumps y configuración local ignorados por Git. Configuración PostgreSQL local y backups generados 0600, nuevos directorios 0700. Mantener exportaciones JSON privadas dentro de `.data`. Ignorar archivos no limpia secretos ya versionados. |
@@ -90,10 +90,12 @@ El SHA del archivo principal por sí solo no incluye el WAL. Un dato incompatibl
 con PostgreSQL, como NUL en TEXT, causa rollback sin reescribirlo silenciosamente.
 El original y sus herramientas de recuperación permanecen disponibles.
 
-Better Auth queda fuera de esta fase. Antes de incorporarlo: verificar mapeo de
-IDs/membresías/propiedad y hashes heredados, plan de revocación/migración de sesiones,
-CSRF/origen/cookies y recuperación de cuentas. No cambiar FKs de dominio para
-adaptarlas a un proveedor sin un plan de compatibilidad y recuperación probado.
+La migración 004 mueve los hashes existentes a cuentas de credencial de Better
+Auth y elimina la columna antigua. Revoca las sesiones anteriores, conserva las
+cuentas y sus identificadores y mantiene el registro restringido a invitaciones.
+Focus. conserva un único formato de escritura de contraseñas y lee los dos formatos
+scrypt históricos mediante el verificador configurado en Better Auth.
+La entrega de correo, la verificación por correo y el segundo factor siguen pendientes.
 
 ### Origen HTTPS y excepción acotada de Codespaces
 

@@ -18,6 +18,6 @@ const response=await fetch(base+'/api/state',{headers:{Cookie:cookie}});
 assert.equal(response.status,200);const state=await response.json();
 assert.ok(state.tasks.length>0&&state.projects.length>0&&state.journals.length>0,'La demo debe conservar sus registros');
 assert.ok(state.blocks.some((b:{task_id:string|null})=>b.task_id&&state.tasks.some((t:{id:string})=>t.id===b.task_id)),'El diario debe resolver tareas canónicas');
-assert.equal(JSON.stringify(state).includes('password_hash'),false,'El snapshot no debe exponer credenciales');
+assert.deepEqual(Object.keys(state.user).sort(),['created_at','display_name','email','id','language','preferred_task_view','theme','timezone','week_start_day'],'El snapshot solo debe exponer el perfil público');
 const logout=await fetch(base+'/api/session',{method:'DELETE',headers:{Cookie:cookie,Origin:origin,'X-CSRF-Token':session.csrfToken}});assert.equal(logout.status,200);
 console.log('Demo verificada: autenticación, persistencia de registros y referencias canónicas del diario correctas.');

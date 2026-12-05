@@ -1,24 +1,25 @@
-import {randomBytes,randomUUID} from 'node:crypto';
+import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import type {Express,Request} from 'express';
 import type {Database} from './db.ts';
-import {createOwner,digest,publicUser,readSession,setSession,type AuthRequest} from './auth.ts';
+import {createOwner,credentialEmail,publicUser,type FocusAuth,type AuthRequest} from './auth.ts';
 import {Domain,DomainError} from './domain.ts';
 import type {loginChallenges} from './login-challenge.ts';
 import {loginLimiter} from './login-limiter.ts';
 
+const invitationHash=(value:string)=>createHash('sha256').update(value).digest('hex');
+
 function emailAddress(value:unknown):string {
- const email=typeof value==='string'?value.trim().toLowerCase():'';
- if(email.length>254||!/^[^\s@\x00-\x1f]+@[^\s@\x00-\x1f]+\.[^\s@\x00-\x1f]+$/.test(email))
-  throw new DomainError('Introduce un correo válido.');
+ const email=credentialEmail(value);
+ if(!email)throw new DomainError('Introduce un correo válido.');
  return email;
 }
 
-export function registerInviteAcceptance(app:Express,db:Database,challenge:ReturnType<typeof loginChallenges>) {
+export function registerInviteAcceptance(app:Express,db:Database,challenge:ReturnType<typeof loginChallenges>,auth:FocusAuth) {
  const attempts=loginLimiter();
  app.post('/api/invitations/accept',async(req,res)=>{
   const {token,email,password,display_name}=req.body??{};
   const invalid=()=>new DomainError('La invitación no es válida o ha caducado.',404,'INVITATION_INVALID');
-  const session=await readSession(db,req);
+  const session=await auth.readSession(req);
   if(!req.is('application/json')||(!session&&!challenge.validate(req)))
    throw new DomainError('Actualiza el acceso e inténtalo de nuevo',403,'LOGIN_CSRF');
   if(session&&req.get('X-CSRF-Token')!==session.csrf_token)
@@ -30,7 +31,7 @@ export function registerInviteAcceptance(app:Express,db:Database,challenge:Retur
    res.set('Retry-After',String(wait));
    throw new DomainError('Demasiados intentos. Espera antes de volver a intentarlo',429,'RATE_LIMIT');
   }
-  const hash=digest(token);
+  const hash=invitationHash(token);
   const result=await db.transaction(async()=>{
    const candidate=await db.one('SELECT workspace_id FROM invitations WHERE token_hash=$1 AND expires_at>clock_timestamp()',[hash]);
    if(!candidate)throw invalid();
@@ -39,7 +40,7 @@ export function registerInviteAcceptance(app:Express,db:Database,challenge:Retur
    if(!invite)throw invalid();
    let user;
    if(session){
-    const row=await db.one('SELECT u.* FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=$1 AND s.id_hash=$2 AND s.expires_at>$3 AND focus_ascii_fold(u.email)=focus_ascii_fold($4)',[session.user_id,session.id_hash,new Date().toISOString(),invite.email]);
+    const row=await db.one('SELECT u.* FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=$1 AND s.id=$2 AND s.expires_at>$3 AND focus_ascii_fold(u.email)=focus_ascii_fold($4)',[session.user_id,session.id,new Date().toISOString(),invite.email]);
     if(!row)throw new DomainError('Inicia sesión con el correo al que se envió la invitación.',403,'INVITATION_EMAIL');
     user=publicUser(row);
    }else{
@@ -63,11 +64,14 @@ export function registerInviteAcceptance(app:Express,db:Database,challenge:Retur
    if(!project)throw invalid();
    await db.run("INSERT INTO workspace_members(workspace_id,user_id,role,created_at) VALUES($1,$2,'member',$3) ON CONFLICT(workspace_id,user_id) DO NOTHING",
     [workspace_id,user.id,new Date().toISOString()]);
-   const csrfToken=session?.csrf_token??await setSession(db,res,user.id);
-   return {user,workspace_id,project_id:String(project.id),csrfToken};
+   const signedIn=session?null:await auth.signIn(address,password);
+   if(!session&&!signedIn)throw new DomainError('No se pudo iniciar la sesión de la invitación.',500);
+   return {user,workspace_id,project_id:String(project.id),csrfToken:session?.csrf_token??signedIn!.csrfToken,headers:signedIn?.headers};
   });
+  const {headers,...payload}=result;
+  if(headers)auth.copyCookies(res,headers);
   if(!session)challenge.clear(res);
-  res.json(result);
+  res.json(payload);
  });
 }
 
@@ -119,7 +123,7 @@ export function registerSharing(app:Express,db:Database) {
     throw new DomainError('Esta persona ya tiene acceso al proyecto.',409,'ALREADY_MEMBER');
    await db.run(`INSERT INTO invitations(id,workspace_id,email,token_hash,expires_at) VALUES($1,$2,$3,$4,$5)
     ON CONFLICT(workspace_id,email) DO UPDATE SET id=excluded.id,token_hash=excluded.token_hash,expires_at=excluded.expires_at`,
-    [randomUUID(),id,email,digest(token),expires_at]);
+    [randomUUID(),id,email,invitationHash(token),expires_at]);
   });
   res.status(201).json({token,expires_at});
  });

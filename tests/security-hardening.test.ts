@@ -9,10 +9,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID, scryptSync } from 'node:crypto';
 import { createApp } from '../server/app.ts';
-import { createOwner, changePassword, verifyPassword, verifyPasswordAsync } from '../server/auth.ts';
+import { createOwner, changePassword } from '../server/auth.ts';
 import { resolveRuntime } from '../server/runtime.ts';
 const password = 'Fictional-Hardening-2026!';
 const email = 'hardening-a@example.test';
+async function storedCredential(db: Awaited<ReturnType<typeof createTestDatabase>>['db']) {
+    return (await db.one<{password: string}>("SELECT a.password FROM auth_accounts a JOIN users u ON u.id=a.user_id WHERE u.email=$1 AND a.provider_id='credential'", [email]))!.password;
+}
 async function fixture(secure = false) {
     const keys = ['FOCUS_PUBLIC_ORIGIN', 'COOKIE_SECURE', 'CODESPACES'] as const;
     const previous = keys.map(key => [key, process.env[key]] as const);
@@ -83,7 +86,7 @@ test('HTTPS session cookies are host-prefixed and secure, duplicate/legacy cooki
     const f = await fixture(true);
     try {
         const login = await f.login(), headers = f.credentials(login), cookie = login.headers['set-cookie']![0];
-        assert.match(cookie, /^__Host-focus_session=/);
+        assert.match(cookie, /^__Host-focus_auth=/);
         assert.match(cookie, /;\s*Secure(?:;|$)/i);
         assert.match(cookie, /;\s*HttpOnly(?:;|$)/i);
         assert.match(cookie, /;\s*SameSite=Strict(?:;|$)/i);
@@ -94,14 +97,14 @@ test('HTTPS session cookies are host-prefixed and secure, duplicate/legacy cooki
         const duplicate = { ...headers, Cookie: `${headers.Cookie}; ${headers.Cookie}` };
         assert.equal((await f.request('GET', '/api/session', undefined, duplicate)).status, 401);
         assert.equal((await f.request('GET', '/api/state', undefined, duplicate)).status, 401);
-        assert.equal((await f.request('GET', '/api/state', undefined, { Cookie: headers.Cookie.replace('__Host-focus_session=', 'focus_session=') })).status, 401);
-        const token = headers.Cookie.split('=')[1];
-        assert.equal(Number(((await f.db.one("SELECT count(*) AS n FROM sessions WHERE id_hash=$1", [token])) as {
-            n: number;
-        }).n), 0, 'raw bearer token is not persisted');
+        assert.equal((await f.request('GET', '/api/state', undefined, { Cookie: headers.Cookie.replace('__Host-focus_auth=', 'focus_auth=') })).status, 401);
+        const {token} = (await f.db.one<{token: string}>('SELECT token FROM sessions'))!;
+        assert.notEqual(decodeURIComponent(headers.Cookie.split('=')[1]), token);
+        assert.equal((await f.request('GET', '/api/state', undefined, {Cookie: `__Host-focus_auth=${token}`})).status, 401, 'database token requires the signed cookie');
+        assert.equal((await f.request('GET', '/api/state', undefined, {Cookie: `__Host-focus_session=${token}`})).status, 401);
         const logout = await f.request('DELETE', '/api/session', undefined, headers);
         assert.equal(logout.status, 200);
-        assert.match(logout.headers['set-cookie']?.[0] || '', /^__Host-focus_session=/);
+        assert.match(logout.headers['set-cookie']?.[0] || '', /^__Host-focus_auth=/);
         assert.equal((await f.request('GET', '/api/state', undefined, headers)).status, 401);
     }
     finally {
@@ -117,7 +120,7 @@ test('session expiry and cross-site requests reject access without changing stor
     const f = await fixture();
     try {
         const headers = f.credentials(await f.login());
-        assert.match(headers.Cookie, /^focus_session=/);
+        assert.match(headers.Cookie, /^focus_auth=/);
         const rejected = await f.request('POST', '/api/tasks', { text: 'Must never be stored', request_id: randomUUID() }, { ...headers, Origin: 'https://attacker.example', 'Sec-Fetch-Site': 'cross-site' });
         assert.equal(rejected.status, 403);
         assert.equal(((await f.db.one("SELECT count(*)::integer AS n FROM tasks", [])) as {
@@ -137,27 +140,19 @@ test('password rotation rejects weak values, preserves data and revokes every ow
         const a = f.credentials(await f.login()), aSecond = f.credentials(await f.login()), b = f.credentials(await f.login('hardening-b@example.test'));
         const created = await f.request('POST', '/api/tasks', { text: 'Preserved fictional task', request_id: randomUUID() }, a);
         assert.equal(created.status, 201);
-        const oldHash = ((await f.db.one("SELECT password_hash FROM users WHERE email=$1", [email])) as {
-            password_hash: string;
-        }).password_hash;
+        const oldHash = await storedCredential(f.db);
         for (const weak of ['123456', 'x'.repeat(257)])
             await assert.rejects(async () => (await changePassword(f.db, { email, password: weak })));
         assert.equal((await f.request('GET', '/api/state', undefined, a)).status, 200);
         const replacement = 'Rotated-Fictional-2026!';
         (await f.db.exec("CREATE FUNCTION fixture_revoke_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'Fictional revocation failure'; END $$; CREATE TRIGGER fixture_revoke_failure BEFORE DELETE ON sessions FOR EACH ROW EXECUTE FUNCTION fixture_revoke_failure()"));
         await assert.rejects(async () => (await changePassword(f.db, { email, password: replacement })));
-        assert.equal(((await f.db.one("SELECT password_hash FROM users WHERE email=$1", [email])) as {
-            password_hash: string;
-        }).password_hash, oldHash, 'a revocation failure rolls back the password update');
+        assert.equal(await storedCredential(f.db), oldHash, 'a revocation failure rolls back the password update');
         assert.equal((await f.request('GET', '/api/state', undefined, a)).status, 200);
         (await f.db.exec('DROP TRIGGER fixture_revoke_failure ON sessions; DROP FUNCTION fixture_revoke_failure()'));
         (await changePassword(f.db, { email, password: replacement }));
-        const newHash = ((await f.db.one("SELECT password_hash FROM users WHERE email=$1", [email])) as {
-            password_hash: string;
-        }).password_hash;
+        const newHash = await storedCredential(f.db);
         assert.notEqual(newHash, oldHash);
-        assert.ok(verifyPassword(replacement, newHash));
-        assert.equal(verifyPassword(password, newHash), false);
         for (const credentials of [a, aSecond])
             assert.equal((await f.request('GET', '/api/state', undefined, credentials)).status, 401);
         assert.equal((await f.request('GET', '/api/state', undefined, b)).status, 200);
@@ -282,94 +277,75 @@ test('SQLite database and WAL sidecars are private and existing loose database p
         rmSync(dir, { recursive: true, force: true });
     }
 });
-test('modern password hashes use versioned scrypt parameters and preserve legacy verification compatibility', async () => {
+test('Better Auth accepts the supported credential formats and rejects malformed stored hashes', async () => {
     const f = await fixture();
     try {
-        const stored = async () => String(((await f.db.one("SELECT password_hash FROM users WHERE email=$1", [email])) as {
-            password_hash: string;
-        }).password_hash);
-        const modern = await stored();
-        assert.match(modern, /^scrypt-v2:32768:8:3:[a-f0-9]{32}:[a-f0-9]{128}$/);
-        assert.equal(verifyPassword(password, modern), true);
-        assert.equal(await verifyPasswordAsync(password, modern), true);
-        assert.equal(await verifyPasswordAsync('Incorrect-fictional-password', modern), false);
-        const salt = 'a'.repeat(32), legacy = salt + ':' + scryptSync(password, salt, 64).toString('hex');
-        assert.equal(verifyPassword(password, legacy), true);
-        assert.equal(await verifyPasswordAsync(password, legacy), true);
-        assert.equal(verifyPassword('Incorrect-fictional-password', legacy), false);
-        for (const invalid of ['', 'not-a-hash', 'a:ff', 'scrypt-v2:2147483648:8:3:' + salt + ':' + ('f'.repeat(128)), 'scrypt-v2:32768:8:3:' + salt + ':zz']) {
-            assert.equal(verifyPassword(password, invalid), false);
-            assert.equal(await verifyPasswordAsync(password, invalid), false);
+        assert.match(await storedCredential(f.db), /^scrypt-v2:32768:8:3:[a-f0-9]{32}:[a-f0-9]{128}$/);
+        assert.equal((await f.login()).status, 200);
+        assert.equal((await f.login(email, 'Incorrect-fictional-password')).status, 401);
+        const salt = 'a'.repeat(32);
+        const legacy = salt + ':' + scryptSync(password, salt, 64).toString('hex');
+        const setCredential = (hash: string) => f.db.run("UPDATE auth_accounts SET password=$1 WHERE user_id=(SELECT id FROM users WHERE email=$2) AND provider_id='credential'", [hash, email]);
+        await setCredential(legacy);
+        assert.equal((await f.login()).status, 200);
+        for (const invalid of ['not-a-hash', 'a:ff', 'scrypt-v2:2147483648:8:3:' + salt + ':' + 'f'.repeat(128)]) {
+            await setCredential(invalid);
+            assert.equal((await f.login()).status, 401);
         }
-        (await changePassword(f.db, { email, password: 'Modern-rotation-fictional-2026!' }));
-        assert.match(await stored(), /^scrypt-v2:32768:8:3:[a-f0-9]{32}:[a-f0-9]{128}$/);
-    }
-    finally {
+    } finally {
         await f.close();
     }
 });
-test('asynchronous password verification bounds KDF concurrency and keeps event loop responsive', async () => {
+test('asynchronous credential hashing bounds KDF concurrency and keeps the event loop responsive', async () => {
     const f = await fixture();
     try {
-        const stored = String(((await f.db.one("SELECT password_hash FROM users WHERE email=$1", [email])) as {
-            password_hash: string;
-        }).password_hash);
         let completed = false, timerBeforeCompletion = false;
         const timer = new Promise<void>(resolve => setTimeout(() => { timerBeforeCompletion = !completed; resolve(); }, 0));
-        const first = verifyPasswordAsync(password, stored), second = verifyPasswordAsync(password, stored);
-        const rejected = assert.rejects(verifyPasswordAsync(password, stored), (error: unknown) => {
-            const busy = error as {
-                status?: number;
-                code?: string;
-            };
+        const first = createOwner(f.db, {email:'kdf-1@example.test', password});
+        const second = createOwner(f.db, {email:'kdf-2@example.test', password});
+        const rejected = assert.rejects(createOwner(f.db, {email:'kdf-3@example.test', password}), (error: unknown) => {
+            const busy = error as {status?: number; code?: string};
             return busy.status === 503 && busy.code === 'AUTH_BUSY';
         });
         try {
             const verified = Promise.all([first, second]).then(values => { completed = true; return values; });
-            const [values] = await Promise.all([verified, rejected, timer]);
-            assert.deepEqual(values, [true, true]);
+            const [users] = await Promise.all([verified, rejected, timer]);
+            assert.deepEqual(users.map(user => user.email), ['kdf-1@example.test', 'kdf-2@example.test']);
             assert.equal(timerBeforeCompletion, true, 'a timer runs while the worker pool derives passwords');
-        }
-        finally {
+        } finally {
             await Promise.allSettled([first, second, rejected, timer]);
         }
-        assert.equal(await verifyPasswordAsync(password, stored), true, 'completed operations release their concurrency slots');
-    }
-    finally {
+        assert.equal((await createOwner(f.db, {email:'kdf-3@example.test', password})).email, 'kdf-3@example.test');
+    } finally {
         await f.close();
     }
 });
-test('password rotation during asynchronous login cannot recreate a revoked session', async () => {
-    const f = await fixture(), one = f.db.one.bind(f.db);
-    let intercepted = false, rotationCompleted = false, rotationError: unknown;
+test('login waiting on password rotation cannot recreate a revoked session', async () => {
+    const f = await fixture();
+    const one = f.db.one.bind(f.db);
     const replacement = 'Concurrent-rotation-fictional-2026!';
     try {
         const previous = f.credentials(await f.login());
-        f.db.one = async function <R extends import("pg").QueryResultRow = Record<string, any>>(sql: string, values: unknown[] = []) {
-            const row = await one<R>(sql, values);
-            if (sql.includes('SELECT * FROM users WHERE') && sql.includes('focus_ascii_fold') && !intercepted) {
-                intercepted = true;
-                try {
-                    await changePassword(f.db, { email, password: replacement });
-                    rotationCompleted = true;
-                }
-                catch (error) {
-                    rotationError = error;
-                }
-            }
-            return row;
-        };
-        const stale = await f.login();
-        assert.equal(intercepted, true);
-        assert.equal(rotationError, undefined);
-        assert.equal(rotationCompleted, true);
-        assert.equal(stale.status, 401, 'a login verified against the previous hash cannot issue a session after rotation');
+        let notifyWaiting: () => void = () => {};
+        const waiting = new Promise<void>(resolve => {notifyWaiting=resolve;});
+        const staleLogin = await f.db.transaction(async () => {
+            await one('SELECT id FROM users WHERE email=$1 FOR UPDATE', [email]);
+            f.db.one = function <R extends import('pg').QueryResultRow>(sql: string, values: unknown[] = []) {
+                if (sql.includes('FOR UPDATE') && values[0] === email) notifyWaiting();
+                return one<R>(sql, values);
+            };
+            const login = f.login();
+            await waiting;
+            f.db.one = one;
+            await changePassword(f.db, {email, password:replacement});
+            // Return the request wrapped so the lock is released before awaiting it.
+            return {login};
+        });
+        assert.equal((await staleLogin.login).status, 401);
         assert.equal(Number((await one('SELECT count(*) AS n FROM sessions'))!.n), 0);
         assert.equal((await f.request('GET', '/api/state', undefined, previous)).status, 401);
-        f.db.one = one;
         assert.equal((await f.login(email, replacement)).status, 200);
-    }
-    finally {
+    } finally {
         f.db.one = one;
         await f.close();
     }

@@ -24,7 +24,7 @@ async function fixture(){
  await domain.capture({text:'Fictional child',parent_task_id:task.id,request_id:randomUUID(),project_id:project.id});
  await domain.updateTask(task.id,{status:'completed'});await domain.updateTask(task.id,{status:'pending_review'});
  await domain.setFocus('daily','2026-11-14',[task.id]);
- await db.run('INSERT INTO sessions(id_hash,user_id,csrf_token,expires_at,created_at) VALUES($1,$2,$3,$4,$5)',['f'.repeat(64),user.id,'fictional-csrf','2030-01-01T00:00:00.000Z','2026-11-14T00:00:00.000Z']);
+ await db.run('INSERT INTO sessions(id,token,user_id,expires_at,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$5)',['fixture-session','fictional-session-token',user.id,'2030-01-01T00:00:00.000Z','2026-11-14T00:00:00.000Z']);
  const backup=join(dir,'backup.json');await backupPostgres(db,backup);
  return {...fixture,dir,backup,password,async close(){await fixture.close();rmSync(dir,{recursive:true,force:true});}};
 }
@@ -38,6 +38,7 @@ test('recovery rehearsal restores all canonical cells, revokes only cloned sessi
   const result=await rehearsePostgresRecovery(f.url,f.schema,f.backup);
   assert.equal(result.integrity,'ok');assert.equal(result.databaseIdentity,f.db.identity);assert.equal(result.temporarySchemaRemoved,true);
   assert.equal(result.counts.tasks,2);assert.equal(result.counts.sessions,0);assert.equal(result.sessionsRevoked,1);
+  assert.ok(!bytes.includes('fictional-session-token'),'backup must omit the live session bearer');
   assert.ok(result.backupSha256.length===64);assert.ok(!JSON.stringify(result).includes(f.password));assert.ok(!JSON.stringify(result).includes('password_hash'));
   assert.deepEqual(await rows(f.db),before);assert.deepEqual(await recoverySchemas(f.db),schemas);assert.deepEqual(readFileSync(f.backup),bytes);
  }finally{await f.close();}
@@ -99,7 +100,7 @@ test('recovery rehearsal CLI works without SQLite and prints only a safe report'
   const cli=resolve('scripts/rehearse-recovery.ts'),loader=resolve('node_modules/tsx/dist/loader.mjs');
   const child=spawnSync(process.execPath,['--no-experimental-sqlite','--import',loader,cli,'--source',f.backup],{cwd:f.dir,env,encoding:'utf8',timeout:30000});
   assert.equal(child.status,0,child.stderr);const report=JSON.parse(child.stdout);assert.equal(report.counts.tasks,2);
-  for(const secret of [f.password,f.url,'password_hash','fictional-csrf'])assert.ok(!child.stdout.includes(secret)&&!child.stderr.includes(secret));
+  for(const secret of [f.password,f.url,'password_hash','fictional-session-token'])assert.ok(!child.stdout.includes(secret)&&!child.stderr.includes(secret));
   const missing=spawnSync(process.execPath,['--no-experimental-sqlite','--import',loader,cli],{cwd:f.dir,env,encoding:'utf8',timeout:10000});
   assert.equal(missing.status,1);assert.ok(!missing.stderr.includes(f.url));
  }finally{await f.close();}

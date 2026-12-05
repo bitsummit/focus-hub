@@ -30,9 +30,10 @@ test('daily use: actual process restart, logout and PostgreSQL recovery preserve
  const canonical=await domain.capture({text:'Tarea canónica recuperable',project_id:project.id,request_id:randomUUID(),journal_date:'2026-10-16'});
  await domain.updateTask(canonical.id,{status:'completed'});await domain.updateTask(canonical.id,{status:'pending_review'});
  const reference=(await domain.snapshot()).blocks.find(block=>block.task_id===canonical.id)!;
+ const authSecret=randomUUID()+randomUUID();
  const port=await freePort(),origin=`http://127.0.0.1:${port}`;let child:ChildProcess|undefined,output='';
  async function start(fixture:Awaited<ReturnType<typeof createTestDatabase>>){
-  const env:NodeJS.ProcessEnv={...process.env,PORT:String(port),DATABASE_URL:fixture.url,DATABASE_SCHEMA:fixture.schema,FOCUS_DEV:'false',CODESPACES:'false',FOCUS_PUBLIC_ORIGIN:'',COOKIE_SECURE:'false'};delete env.FOCUS_DB;
+  const env:NodeJS.ProcessEnv={...process.env,PORT:String(port),DATABASE_URL:fixture.url,DATABASE_SCHEMA:fixture.schema,FOCUS_DEV:'false',CODESPACES:'false',FOCUS_PUBLIC_ORIGIN:'',COOKIE_SECURE:'false',BETTER_AUTH_SECRET:authSecret};delete env.FOCUS_DB;
   child=spawn(process.execPath,['--import',loader,join(root,'server/index.ts')],{cwd:root,env,stdio:['ignore','pipe','pipe']});
   child.stdout?.on('data',data=>{output+=String(data);});child.stderr?.on('data',data=>{output+=String(data);});
   await expect.poll(async()=>{if(child!.exitCode!==null)throw Error('Own server exited: '+output);try{return(await fetch(origin+'/api/health')).status;}catch{return 0;}},{timeout:20000}).toBe(200);

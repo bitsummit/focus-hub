@@ -45,7 +45,7 @@ test('development and compiled production run and restart on PostgreSQL with nod
   for(const entry of ['server/dev.ts','server/index.ts']){
    let cookie='',csrf='';
    for(let restart=0;restart<2;restart++){
-    const child=spawn(process.execPath,[...nodeArgs,join(root,entry)],{cwd:root,env:environment({DATABASE_URL:fixture.url,DATABASE_SCHEMA:fixture.schema,PORT:String(serverPort),NODE_ENV:entry==='server/dev.ts'?'development':'production'}),stdio:['ignore','pipe','pipe']});
+    const child=spawn(process.execPath,[...nodeArgs,join(root,entry)],{cwd:root,env:environment({DATABASE_URL:fixture.url,DATABASE_SCHEMA:fixture.schema,BETTER_AUTH_SECRET:'focus-fictional-test-auth-secret-2026',PORT:String(serverPort),NODE_ENV:entry==='server/dev.ts'?'development':'production'}),stdio:['ignore','pipe','pipe']});
     let logs='';child.stdout!.on('data',data=>{logs+=data;});child.stderr!.on('data',data=>{logs+=data;});
     try{
      let ready=false;

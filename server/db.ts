@@ -60,6 +60,22 @@ export class Database {
   // Idle connection failures must not crash the process or log connection secrets.
   this.pool.on('error',()=>console.error('FOCUS_POSTGRES_IDLE_CONNECTION_ERROR'));
  }
+ // Better Auth uses the same pg connection inside Focus transactions.
+ get authPool():Pool{
+  return new Proxy(this.pool,{get:(pool,key)=>{
+   if(key==='connect')return async()=>{
+    const active=this.context.getStore();
+    if(!active)return pool.connect();
+    return new Proxy(active,{get:(client,member)=>{
+     if(member==='release')return ()=>{};
+     const value=Reflect.get(client,member,client);
+     return typeof value==='function'?value.bind(client):value;
+    }});
+   };
+   const value=Reflect.get(pool,key,pool);
+   return typeof value==='function'?value.bind(pool):value;
+  }});
+ }
  query<R extends QueryResultRow=Row>(sql:string,params:unknown[]=[]):Promise<QueryResult<R>>{
   return (this.context.getStore()??this.pool).query<R>(sql,params);
  }
@@ -91,7 +107,7 @@ export async function migrateDatabase(db:Database){
   await db.exec('CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY,name TEXT NOT NULL,checksum TEXT NOT NULL,applied_at TEXT NOT NULL)');
   const applied=await db.all('SELECT version,name,checksum FROM schema_migrations ORDER BY version');
   if(!applied.length){
-   const existing=await db.one(`SELECT table_name FROM information_schema.tables WHERE table_schema=$1 AND table_name=ANY($2::text[]) LIMIT 1`,[db.schema,['users','workspaces','workspace_members','sessions','strategic_goals','projects','milestones','tasks','task_events','journal_entries','journal_blocks','focus_items','idempotency_keys']]);
+   const existing=await db.one(`SELECT table_name FROM information_schema.tables WHERE table_schema=$1 AND table_name=ANY($2::text[]) LIMIT 1`,[db.schema,['users','workspaces','workspace_members','sessions','strategic_goals','projects','milestones','tasks','task_events','journal_entries','journal_blocks','focus_items','idempotency_keys','invitations','auth_accounts','auth_verifications']]);
    if(existing)throw Error('Existen tablas Focus sin ledger de migraciones. No se adopta ni sobrescribe el esquema.');
   }
   for(const row of applied){const file=files.find(file=>file.version===row.version);if(!file||file.name!==row.name||file.checksum!==row.checksum)throw Error('Migraciones PostgreSQL incompatibles o modificadas; no se continúa.');}

@@ -14,6 +14,7 @@ type BackupEnvelope=BackupPayload&{sha256:string};
 export interface PostgresRecoveryReport {format:'focus-postgresql-backup';version:1;integrity:'ok';counts:Record<string,number>;sha256:string;sessionsRevoked?:number}
 const hash=(data:string)=>createHash('sha256').update(data).digest('hex');
 export function postgresRecoveryTables(migrations:Record<string,unknown>[]){
+ if(migrations.some(row=>row?.name==='004_better_auth.sql'))return [...postgresTables,'auth_accounts','auth_verifications'] as const;
  return migrations.some(row=>row?.name==='003_shared_projects.sql')?postgresTables:RECOVERY_TABLES;
 }
 function report(value:BackupEnvelope):PostgresRecoveryReport{return {format:value.format,version:value.version,integrity:'ok',counts:Object.fromEntries(postgresRecoveryTables(value.migrations).map(table=>[table,value.tables[table].length])),sha256:value.sha256};}
@@ -43,7 +44,18 @@ export async function backupPostgres(db:Database,outputPath:string):Promise<Post
  const value=await transaction(db,async()=>{
   await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
   const ledger=await migrations(db);
-  const tables:Record<string,DataRow[]>={};for(const table of postgresRecoveryTables(ledger))tables[table]=await db.all(`SELECT * FROM ${table} ORDER BY ${ordered.has(table)?'storage_order':table==='workspace_members'?'workspace_id,user_id':table==='idempotency_keys'?'workspace_id,request_id':table==='sessions'?'id_hash':'id'}`);
+  const tables:Record<string,DataRow[]>={};
+  const betterAuth=ledger.some(row=>row.version===4);
+  for(const table of postgresRecoveryTables(ledger)){
+   // Sessions and verification challenges are never restored. Redact bearer
+   // values while retaining row counts and a schema-compatible backup.
+   const selection=betterAuth&&table==='sessions'
+    ? "id,user_id,expires_at,created_at,updated_at,ip_address,user_agent,'' AS token"
+    : betterAuth&&table==='auth_verifications' ? "id,identifier,'' AS value,expires_at,created_at,updated_at" : '*';
+   const order=ordered.has(table)?'storage_order':table==='workspace_members'?'workspace_id,user_id'
+    :table==='idempotency_keys'?'workspace_id,request_id':table==='sessions'&&!betterAuth?'id_hash':'id';
+   tables[table]=await db.all(`SELECT ${selection} FROM ${table} ORDER BY ${order}`);
+  }
   const payload:BackupPayload={format:'focus-postgresql-backup',version:1,migrations:ledger,tables};return {...payload,sha256:hash(JSON.stringify(payload))};
  });
  const temporary=join(dirname(target),`.focus-backup-${randomUUID()}.json`);let fd:number|undefined;
@@ -62,11 +74,12 @@ export async function restorePostgres(db:Database,sourcePath:string):Promise<Pos
    for(const row of backup.tables[table]){
     if(Object.keys(row).sort().join(',')!==[...names].sort().join(','))throw Error('Backup columns do not match the migrated destination.');
     for(const column of schema){const cell=row[String(column.column_name)],numeric=['integer','bigint','double precision','real','numeric'].includes(String(column.data_type));if(cell===null?column.is_nullable==='NO':column.data_type==='bigint'?!(typeof cell==='string'&&/^-?[0-9]+$/.test(cell)):numeric?typeof cell!=='number':column.data_type==='boolean'?typeof cell!=='boolean':typeof cell!=='string')throw Error('Backup cell does not match the migrated column type.');}
-    if(table!=='sessions')await db.query(`INSERT INTO ${table} (${names.map(name=>`"${name}"`).join(',')}) VALUES (${names.map((_,index)=>`$${index+1}`).join(',')})`,names.map(name=>row[name]));
+    if(table!=='sessions'&&table!=='auth_verifications')await db.query(`INSERT INTO ${table} (${names.map(name=>`"${name}"`).join(',')}) VALUES (${names.map((_,index)=>`$${index+1}`).join(',')})`,names.map(name=>row[name]));
    }
   }
   await db.query('SET CONSTRAINTS ALL IMMEDIATE');await resequencePostgres(db);
   const result=report(backup);result.sessionsRevoked=result.counts.sessions;result.counts.sessions=0;
+  if(tables.some(table=>table==='auth_verifications'))result.counts.auth_verifications=0;
   for(const table of tables){const actual=await db.one(`SELECT count(*)::integer AS n FROM ${table}`);if(Number(actual?.n)!==result.counts[table])throw Error('Restored row counts differ; transaction rolled back.');}
   return result;
  });

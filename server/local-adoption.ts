@@ -63,7 +63,7 @@ export async function adoptLocalPostgres(db:Database,options:{kind:LocalDatabase
   const ledger=await db.all('SELECT version,name,checksum FROM schema_migrations ORDER BY version');
   if(canonical(ledger)!==canonical(backup.migrations))throw new LocalAdoptionError('Las migraciones del backup y del destino no coinciden.');
   for(const table of tables){
-   if(table==='sessions')continue; // Login/logout after backup does not change business data.
+   if((table==='sessions'||table==='auth_verifications'))continue; // Login/logout after backup does not change business data.
    if(canonical(await db.all(`SELECT * FROM ${table}`))!==canonical(backup.tables[table]))throw new LocalAdoptionError('Los datos del destino no coinciden con el backup. Detén escritores y crea una copia actualizada.');
   }
   if(!existing)publish(bindingPath,binding);
